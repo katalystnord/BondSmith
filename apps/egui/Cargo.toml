@@ -1,0 +1,34 @@
+[package]
+name = "bondsmith-egui"
+description = "BondSmith's spectra in a native window, all Rust: 1D and 2D NMR with egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bondsmith-engine = { path = "../../crates/bondsmith-engine" }
+nmr-dsp = { path = "../../crates/nmr-dsp" }
+egui = "0.35"
+eframe = { version = "0.35", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "persistence",
+    "wayland",
+    "x11",
+] }
+rfd = "0.17"
+
+# GNOME on Wayland draws no window frames; this makes winit draw one.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.35", features = ["eframe", "wgpu"] }
+
+[lints]
+workspace = true
