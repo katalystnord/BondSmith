@@ -2102,6 +2102,28 @@ impl EngineCore {
         crate::capabilities::RuntimeCapabilities::detect(chem_rdkit_bridge::is_loaded())
     }
 
+    /// What was measured of a compound, if anything was entered.
+    #[must_use]
+    pub fn compound_characterization(
+        &self,
+        compound_id: &str,
+    ) -> Option<&chem_model::study::CharacterizationRecord> {
+        let slot = self.slots.iter().find(|s| s.id == compound_id)?;
+        slot.characterization.as_ref()
+    }
+
+    /// Calculated m/z of `[M + H]+` for any compound of the study, as Supporting Information
+    /// prints it.
+    #[must_use]
+    pub fn compound_mh_calculated(&self, compound_id: &str) -> Option<f64> {
+        let idx = self.slots.iter().position(|s| s.id == compound_id)?;
+        if idx == self.active_slot && self.properties.esi_m_plus_h > 0.0 {
+            return Some(self.properties.esi_m_plus_h);
+        }
+        let compound = crate::v05_engine::compound_from_slot(self, idx).ok()?;
+        compound.meta.exact_mass.map(|m| m + 1.007_276_466_621)
+    }
+
     /// Updates persisted physical/analytical characterization metadata (`CharacterizationRecord`)
     /// on the specified compound (or active compound when `compound_id` is `None`).
     pub fn set_compound_characterization(
