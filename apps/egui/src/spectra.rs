@@ -9,7 +9,7 @@ use crate::app::{BondSmith, Together, Tool, spectrum_name};
 use crate::home::no_spectrum;
 use crate::panels::Tab;
 use crate::scale::nucleus;
-use crate::shell::{Do, not_yet};
+use crate::shell::Do;
 use crate::theme::{self, Extra, Face, Look, button, button_with, fact, rule, segmented, title, wide};
 use crate::{view1d, view2d};
 
@@ -121,8 +121,8 @@ impl BondSmith {
             if ui.available_width() > 190.0 && button(ui, "Series & Kinetics...", Look::option()).clicked() {
                 self.run_command(Do::Series, &ctx);
             }
-            if ui.available_width() > 100.0 {
-                not_yet(ui, "Batch NMR...", Look::option());
+            if ui.available_width() > 100.0 && button(ui, "Batch NMR...", Look::option()).clicked() {
+                self.run_command(Do::Batch, &ctx);
             }
         });
     }

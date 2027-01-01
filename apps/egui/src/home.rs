@@ -49,7 +49,7 @@ const CARDS: [Card; 6] = [
         chips: &[
             ("Open Spectrum", Some(Do::OpenFolder)),
             ("Series & Kinetics...", Some(Do::Series)),
-            ("Batch Folder", None),
+            ("Batch Folder", Some(Do::Batch)),
             ("Open .mzML", Some(Do::Open)),
         ],
     },

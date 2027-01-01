@@ -157,6 +157,7 @@ pub(crate) enum Picked {
     Structure(PathBuf),
     Report(crate::report::Make, PathBuf),
     Solid(PathBuf),
+    Batch(PathBuf),
 }
 
 /// Experiments found in what was opened, to choose from.
@@ -221,6 +222,8 @@ pub struct BondSmith {
     pub gallery: bool,
     /// The window for the molecule in 3D.
     pub solid: Option<crate::view3d::Solid>,
+    /// The window for the samples of a folder.
+    pub batch: Option<crate::batch::Batch>,
     /// The window for spectra measured one after another.
     pub series: Option<crate::series::Series>,
     /// The window for Supporting Information.
@@ -316,6 +319,7 @@ impl BondSmith {
             report: None,
             solid: None,
             series: None,
+            batch: None,
             clip: crate::clip::Clip::default(),
             start_at_home: true,
             dark: None,
@@ -1139,6 +1143,7 @@ impl BondSmith {
         self.report_window(ctx);
         self.solid_window(ctx);
         self.series_window(ctx);
+        self.batch_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1232,6 +1237,7 @@ impl BondSmith {
                 Picked::Save(path) => self.save_to(&path),
                 Picked::Figure(path) => self.export_figure(&path),
                 Picked::Structure(path) => self.export_structure(&path),
+                Picked::Batch(path) => self.read_batch(&path),
                 Picked::Solid(path) => self.save_xyz(&path),
                 Picked::Report(make, path) => self.make_report(make, &path),
             }
@@ -1252,6 +1258,7 @@ impl BondSmith {
             && self.report.is_none()
             && self.solid.is_none()
             && self.series.is_none()
+            && self.batch.is_none()
         {
             self.keys(&ctx);
         }

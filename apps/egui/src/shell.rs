@@ -64,11 +64,12 @@ pub enum Do {
     CleanUp,
     Solid,
     Series,
+    Batch,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -99,6 +100,7 @@ impl Do {
         Self::CleanUp,
         Self::Solid,
         Self::Series,
+        Self::Batch,
         Self::Guide,
     ];
 
@@ -135,6 +137,7 @@ impl Do {
             Self::CleanUp => "Clean Up Structure",
             Self::Solid => "3D View...",
             Self::Series => "Series & Kinetics...",
+            Self::Batch => "Batch NMR...",
             Self::Guide => "Guide Book",
         }
     }
@@ -279,6 +282,7 @@ impl BondSmith {
             }
             Do::Solid => self.open_solid(),
             Do::Series => self.open_series(),
+            Do::Batch => self.open_batch(),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }

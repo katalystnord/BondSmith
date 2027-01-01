@@ -46,6 +46,8 @@ BondSmith itself.
   distances and angles, and the distances that an NOE experiment sees.
 - **Series**: a signal marked once and followed through all spectra, with the fit for first order
   kinetics, T1, T2 or diffusion. Times come from the files, or are typed.
+- **Batches**: a folder with many samples is read first, with known impurities; then you choose what
+  goes into which compound.
 - **Supporting Information** of all compounds as PDF and Word, after a check for what is missing.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
   peak, chromatograms of single ions, MS/MS scans, and a comparison of the isotopes of a formula
@@ -69,8 +71,7 @@ left out of integrals and suggestions there.
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
 - These parts of the desktop program, which are shown in their places but cannot be used: Open
-  Lookup, the AI copilot, CASE, and batch
-  processing. Left out altogether: stoichiometry, chiral HPLC and adductomics.
+  Lookup, the AI copilot, and CASE. Left out altogether: stoichiometry, chiral HPLC and adductomics.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.
 

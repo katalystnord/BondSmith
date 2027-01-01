@@ -4,6 +4,7 @@
 //! their results and turns what the mouse does into calls to them.
 
 pub mod app;
+pub mod batch;
 pub mod clip;
 pub mod home;
 pub mod icons;

@@ -180,6 +180,11 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
         s.refit();
         shoot(h, "m-series");
         h.state_mut().series = None;
+        h.state_mut().open_batch();
+        h.state_mut().read_batch(std::path::Path::new(&folder).parent().unwrap().join("plate").as_path());
+        h.state_mut().finish();
+        shoot(h, "n-batch");
+        h.state_mut().batch = None;
     }
     h.state_mut().go(Mode::Home);
     h.state_mut().gallery = true;

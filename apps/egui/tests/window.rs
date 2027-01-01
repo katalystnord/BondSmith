@@ -1421,3 +1421,36 @@ fn a_reaction_is_followed_through_its_spectra() {
     h.run_steps(2);
     assert_eq!(h.state().error, None);
 }
+
+#[test]
+fn a_folder_of_samples_is_seen_first_and_then_taken_in() {
+    let folder = Folder::new("batch");
+    let root = folder.0.join("plate");
+    // Ethyl acetate is in A2, and A1 has a second spectrum.
+    write_1d(&root.join("A1/10"), &[(7.2, 3.0)], 1_700_000_000);
+    write_1d(&root.join("A1/11"), &[(7.2, 3.0)], 1_700_000_100);
+    write_1d(&root.join("A2/10"), &[(6.5, 9.0), (4.12, 2.0), (2.05, 3.0), (1.26, 3.0)], 1_700_000_200);
+    write_1d(&root.join("A3/10"), &[(5.0, 3.0)], 1_700_000_300);
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(Do::Batch, &ctx);
+    h.state_mut().read_batch(&root);
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert!(h.state().spectra.is_empty(), "nothing is taken in yet");
+    let before = h.state().compounds.len();
+    let b = h.state_mut().batch.as_mut().unwrap();
+    assert_eq!(b.samples.iter().map(|s| s.found.experiments.len()).collect::<Vec<_>>(), [2, 1, 1]);
+    assert!(b.table().contains("A2\tCDCl3\t500.0\t1H\t") && b.table().contains("4.12"), "{}", b.table());
+    b.samples[0].found.experiments[1].enabled = false;
+    push(&mut h, "A3");
+    push(&mut h, "Take In 2 Spectra of 2 Samples");
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    assert!(h.state().batch.is_none());
+    let names: Vec<_> = h.state().compounds.iter().map(|c| c.label.clone()).collect();
+    assert_eq!(names.len(), before + 2, "{names:?}");
+    assert!(names.contains(&"A1".into()) && names.contains(&"A2".into()), "{names:?}");
+    assert_eq!(h.state().spectra.len(), 1, "one for the compound on screen");
+}
