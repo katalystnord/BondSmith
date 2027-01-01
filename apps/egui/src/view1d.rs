@@ -676,7 +676,7 @@ fn zigzag(bins: &[f32], f: &Frame, left: f32, step: f32) -> Vec<Pos2> {
         let (lo, hi) = (pair[0], pair[1]);
         let (a, b) = if (last - lo).abs() <= (last - hi).abs() { (lo, hi) } else { (hi, lo) };
         line.push(pos2(x, f.y(f64::from(a))));
-        if a < b || a > b {
+        if a != b {
             line.push(pos2(x, f.y(f64::from(b))));
         }
         last = b;
