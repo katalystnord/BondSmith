@@ -94,7 +94,7 @@ impl Seen {
             line: s.representation == SpectrumRepresentation::Profile,
         }
     }
-    fn is_mean(&self) -> bool {
+    pub(crate) fn is_mean(&self) -> bool {
         self.time.0 < self.time.1
     }
     /// The highest places within these bounds, highest first.
@@ -113,13 +113,14 @@ impl Seen {
 #[derive(Debug)]
 pub struct Run {
     pub summary: MzmlSummaryDto,
-    session: LoadedMzmlSession,
+    pub(crate) session: LoadedMzmlSession,
     pub base: Base,
     pub time: (f64, f64),
     pub mz: (f64, f64),
     pub seen: Seen,
     pub ions: Vec<Ion>,
     pub report: Option<HrmsMatchReportDto>,
+    pub found: crate::chiral::Found,
     /// Where the two pictures are.
     pub panes: Option<(Pane, Pane)>,
 }
@@ -133,6 +134,7 @@ impl Run {
             seen: Seen::of(&summary.apex_spectrum),
             ions: Vec::new(),
             report: None,
+            found: crate::chiral::Found::default(),
             panes: None,
             summary,
             session,
@@ -161,7 +163,7 @@ impl Run {
     fn times(&self) -> &[f64] {
         &self.summary.tic.rt_min
     }
-    fn trace(&self) -> (&[f64], &[f64], String) {
+    pub(crate) fn trace(&self) -> (&[f64], &[f64], String) {
         match self.base {
             Base::Light(i) if i < self.summary.uv_dad_traces.len() => {
                 let t = &self.summary.uv_dad_traces[i];
@@ -186,6 +188,7 @@ pub struct Ms {
     pub ppm: f64,
     pub formula: String,
     pub adduct: String,
+    pub chiral: crate::chiral::Chiral,
     drag: Option<(bool, f64)>,
 }
 
@@ -198,6 +201,7 @@ impl Default for Ms {
             ppm: 10.0,
             formula: String::new(),
             adduct: "M+H".into(),
+            chiral: crate::chiral::Chiral::default(),
             drag: None,
         }
     }
@@ -303,7 +307,7 @@ fn axes(p: &Painter, pane: &Pane, title: &str, unit: &str) {
 }
 
 /// The scans between two times. Of a large file only the needed part is read.
-fn scans(session: &LoadedMzmlSession, lo: f64, hi: f64) -> Result<Arc<MzmlRun>, String> {
+pub(crate) fn scans(session: &LoadedMzmlSession, lo: f64, hi: f64) -> Result<Arc<MzmlRun>, String> {
     if session.run.spectra.len() >= session.total_spectrum_count {
         return Ok(session.run.clone());
     }
@@ -314,7 +318,7 @@ fn scans(session: &LoadedMzmlSession, lo: f64, hi: f64) -> Result<Arc<MzmlRun>, 
     Ok(Arc::new(part))
 }
 
-fn in_engine(v05: &V05SessionState, session: &LoadedMzmlSession) -> Result<(), String> {
+pub(crate) fn in_engine(v05: &V05SessionState, session: &LoadedMzmlSession) -> Result<(), String> {
     v05.inner.lock().map_err(|e| e.to_string())?.active_mzml = Some(session.clone());
     Ok(())
 }
@@ -738,7 +742,7 @@ impl BondSmith {
             ui.label("No data");
             return;
         };
-        let (mut look, mut extract, mut check) = (None, None, false);
+        let (mut look, mut extract, mut check, mut todo) = (None, None, false, None);
         ui.scope(|ui| {
             let s = &run.summary;
             let polarity = match s.polarity {
@@ -863,6 +867,8 @@ impl BondSmith {
                 });
             }
 
+            todo = self.chiral_panel(ui, &run.found);
+
             if run.summary.ms2_count > 0 && run.at_hand() {
                 heading(ui, "MS/MS scans");
                 let all: Vec<&MsSpectrum> = run.session.run.ms2_spectra().collect();
@@ -900,6 +906,9 @@ impl BondSmith {
         }
         if check {
             self.check_formula();
+        }
+        if let Some(todo) = todo {
+            todo(self);
         }
     }
 }

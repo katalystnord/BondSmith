@@ -67,11 +67,12 @@ pub enum Do {
     Batch,
     Case,
     Amounts,
+    Adducts,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -105,6 +106,7 @@ impl Do {
         Self::Batch,
         Self::Case,
         Self::Amounts,
+        Self::Adducts,
         Self::Guide,
     ];
 
@@ -144,6 +146,7 @@ impl Do {
             Self::Batch => "Batch NMR...",
             Self::Case => "Compare Structures (CASE)...",
             Self::Amounts => "Amounts (Stoichiometry)...",
+            Self::Adducts => "Covalent Adducts...",
             Self::Guide => "Guide Book",
         }
     }
@@ -291,6 +294,7 @@ impl BondSmith {
             Do::Batch => self.open_batch(),
             Do::Case => self.open_case(),
             Do::Amounts => self.open_amounts(),
+            Do::Adducts => self.open_adducts(),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }
@@ -372,6 +376,7 @@ impl BondSmith {
                         Some(Do::Series),
                         Some(Do::Batch),
                         Some(Do::Case),
+                        Some(Do::Adducts),
                     ],
                 );
             });

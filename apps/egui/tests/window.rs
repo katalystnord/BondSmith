@@ -803,6 +803,12 @@ fn a_structure_alone_is_saved_and_exported() {
 
 /// An LC-MS run with aspirin at 3 minutes and something else, much more of it, at 5.
 fn write_mzml(path: &Path) {
+    write_run(path, [181.049_5, 182.052_9], 0.0995);
+}
+
+/// A run with an ion and its first isotope at 3 minutes, and UV light at 254 nm with peaks at 3 and 5
+/// minutes, whose areas are as 95 to 5.
+fn write_run(path: &Path, ion: [f64; 2], isotope: f64) {
     use base64::Engine;
     use std::fmt::Write;
     let array = |values: &[f64], kind: &str| {
@@ -821,8 +827,9 @@ fn write_mzml(path: &Path) {
         let t = f64::from(i) * 0.1;
         let bell = |at: f64| (-0.5 * ((t - at) / 0.2).powi(2)).exp();
         let (a, b) = (1e5 * bell(3.0), 1e6 * bell(5.0));
-        let mz = [181.049_5, 182.052_9, 285.100_0];
-        let heights = [a + 1.0, 0.0995 * a + 0.1, b + 1.0];
+        let mut ions = [(ion[0], a + 1.0), (ion[1], isotope * a + 0.1), (285.1, b + 1.0)];
+        ions.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let (mz, heights) = (ions.map(|i| i.0), ions.map(|i| i.1));
         write!(
             all,
             r#"<spectrum index="{i}" id="scan={}" defaultArrayLength="3">
@@ -838,9 +845,18 @@ fn write_mzml(path: &Path) {
         )
         .unwrap();
     }
+    let times: Vec<f64> = (0..801).map(|i| f64::from(i) * 0.01).collect();
+    let bell = |t: f64, at: f64| (-0.5 * ((t - at) / 0.1).powi(2)).exp();
+    let light: Vec<f64> = times.iter().map(|t| 950.0 * bell(*t, 3.0) + 50.0 * bell(*t, 5.0)).collect();
     let text = format!(
         r#"<?xml version="1.0" encoding="utf-8"?><mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
-        <run id="run"><spectrumList count="{count}">{all}</spectrumList></run></mzML>"#
+        <run id="run"><spectrumList count="{count}">{all}</spectrumList>
+        <chromatogramList count="1"><chromatogram index="0" id="UV 254" defaultArrayLength="{}">
+        <cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram"/>
+        <binaryDataArrayList count="2">{}{}</binaryDataArrayList></chromatogram></chromatogramList></run></mzML>"#,
+        light.len(),
+        array(&times, "MS:1000595"),
+        array(&light, "MS:1000515"),
     );
     std::fs::write(path, text).unwrap();
 }
@@ -1524,4 +1540,62 @@ fn amounts_follow_from_the_scheme_and_stay_when_closed() {
     h.state_mut().open_amounts();
     assert_eq!(h.state().amounts.as_ref().unwrap().lines.len(), 3, "as it was left");
     assert_eq!(h.state().error, None);
+}
+
+#[test]
+fn the_excess_of_one_enantiomer_is_found() {
+    use bondsmith_egui::lcms::Base;
+    let folder = Folder::new("chiral");
+    let mut h = opened_run(&folder);
+    let id = h.state().current.clone().unwrap();
+    assert_eq!(h.state().run().unwrap().summary.uv_dad_traces.len(), 1);
+    h.state_mut().ms.runs.get_mut(&id).unwrap().base = Base::Light(0);
+    h.state_mut().excess();
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    let r = h.state().run().unwrap().found.excess.clone().unwrap();
+    assert!((r.ee_pct - 90.0).abs() < 0.5, "{}", r.ee_pct);
+    assert!((r.enantiomer_1_rt_min.unwrap() - 3.0).abs() < 0.02);
+    // There are no UV spectra in it, and that is said.
+    h.state_mut().purity();
+    h.state_mut().finish();
+    assert!(
+        h.state().error.as_ref().is_some_and(|e| e.starts_with("The UV spectra")),
+        "{:?}",
+        h.state().error
+    );
+}
+
+#[test]
+fn an_adduct_is_calculated_and_found_in_a_run() {
+    let folder = Folder::new("adducts");
+    // Glutathione with acrolein, C13H21N3O7S.
+    let file = folder.0.join("gsh.mzML");
+    write_run(&file, [364.117_3, 365.120_3], 0.167);
+    let mut h = window();
+    h.state_mut().open_path(&file);
+    h.state_mut().finish();
+    h.state_mut().open_adducts();
+    h.run_steps(3);
+    let a = h.state_mut().adducts.as_mut().unwrap();
+    // Formulas of one's own.
+    (a.site, a.agent) = (usize::MAX, usize::MAX);
+    (a.site_formula, a.agent_formula) = ("C10H17N3O6S".into(), "C3H4O".into());
+    a.make();
+    let m = a.made.clone().unwrap().unwrap();
+    assert_eq!(m.adduct_formula_hill, "C13H21N3O7S");
+    assert!((m.charge_envelopes[0].exact_mz - 364.1173).abs() < 2e-4, "{}", m.charge_envelopes[0].exact_mz);
+    h.state_mut().screen();
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    let r = h.state().adducts.as_ref().unwrap().report.clone().unwrap();
+    assert_eq!(r.hits.len(), 1, "{r:?}");
+    assert!((r.hits[0].apex_rt_min - 3.0).abs() < 1e-9);
+    push(&mut h, "Show");
+    h.state_mut().finish();
+    h.run_steps(2);
+    assert!(h.state().adducts.is_none());
+    assert_eq!(h.state().run().unwrap().ions.len(), 1);
 }

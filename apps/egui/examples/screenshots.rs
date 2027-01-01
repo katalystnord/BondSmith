@@ -185,6 +185,9 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
     a.strength = 0.2;
     shoot(h, "p-amounts");
     h.state_mut().amounts = None;
+    h.state_mut().open_adducts();
+    shoot(h, "q-adducts");
+    h.state_mut().adducts = None;
     if let Some(folder) = std::env::var_os("SERIES") {
         use bondsmith_egui::series::Signal;
         h.state_mut().open_path(std::path::Path::new(&folder));

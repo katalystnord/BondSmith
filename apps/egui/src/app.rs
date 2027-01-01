@@ -158,6 +158,7 @@ pub(crate) enum Picked {
     Report(crate::report::Make, PathBuf),
     Solid(PathBuf),
     Batch(PathBuf),
+    Racemate(PathBuf),
 }
 
 /// Experiments found in what was opened, to choose from.
@@ -225,6 +226,8 @@ pub struct BondSmith {
     /// The window for what to weigh, and what was typed there for each compound.
     pub amounts: Option<crate::amounts::Amounts>,
     pub(crate) weighed: BTreeMap<(u32, String), crate::amounts::Amounts>,
+    /// The window for covalent adducts.
+    pub adducts: Option<crate::adducts::Adducts>,
     /// The window for comparing structures.
     pub case: Option<crate::case::Case>,
     /// The window for the samples of a folder.
@@ -326,6 +329,7 @@ impl BondSmith {
             series: None,
             batch: None,
             case: None,
+            adducts: None,
             amounts: None,
             weighed: BTreeMap::new(),
             clip: crate::clip::Clip::default(),
@@ -1163,6 +1167,7 @@ impl BondSmith {
         self.batch_window(ctx);
         self.case_window(ctx);
         self.amounts_window(ctx);
+        self.adducts_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1256,6 +1261,7 @@ impl BondSmith {
                 Picked::Save(path) => self.save_to(&path),
                 Picked::Figure(path) => self.export_figure(&path),
                 Picked::Structure(path) => self.export_structure(&path),
+                Picked::Racemate(path) => self.ms.chiral.racemate = Some(path),
                 Picked::Batch(path) => self.read_batch(&path),
                 Picked::Solid(path) => self.save_xyz(&path),
                 Picked::Report(make, path) => self.make_report(make, &path),
@@ -1280,6 +1286,7 @@ impl BondSmith {
             && self.batch.is_none()
             && self.case.is_none()
             && self.amounts.is_none()
+            && self.adducts.is_none()
         {
             self.keys(&ctx);
         }

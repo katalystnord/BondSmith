@@ -51,6 +51,10 @@ BondSmith itself.
 - **Comparing structures (CASE)**: several candidates against shifts, 2D cross peaks and a measured
   mass, with the reasons for and against each. The signals come from the spectra, or from a paper.
 - **Amounts**: what to weigh or measure for the reaction that is drawn, and the yield.
+- **Enantiomers and peak purity**: the excess of one enantiomer from a UV chromatogram, with a run of
+  the racemate to compare if there is one, and whether the UV spectrum stays the same over a peak.
+- **Covalent adducts**: what a reactive substance makes of a protein, DNA or glutathione, with the ions
+  to expect, and a search for it, or for a whole list, in an LC-MS run.
 - **Supporting Information** of all compounds as PDF and Word, after a check for what is missing.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
   peak, chromatograms of single ions, MS/MS scans, and a comparison of the isotopes of a formula
@@ -74,7 +78,7 @@ left out of integrals and suggestions there.
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
 - These parts of the desktop program, which are shown in their places but cannot be used: Open
-  Lookup and the AI copilot. Left out altogether: chiral HPLC and adductomics.
+  Lookup and the AI copilot.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.
 
