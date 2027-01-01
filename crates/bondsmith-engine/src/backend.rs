@@ -1460,6 +1460,8 @@ pub struct EngineCore {
     /// Unified v0.5–v1.2 session state (2D NMR, `.mzML`, 3D conformers) sharing the same
     /// `Arc<Mutex<V05SessionInner>>` across `EngineCore` and desktop `V05SessionState`.
     pub v05: crate::v05_engine::V05SessionState,
+    /// How 2D spectra were processed and picked, by spectrum id; saved with the study.
+    pub states_2d: BTreeMap<String, crate::v05_engine::State2D>,
     /// Lock-free-from-engine-mutex read-only viewport snapshot slots (`BSDS`, `NMR1`, `NMR2`).
     pub snapshots: Arc<crate::snapshots::ViewportSnapshots>,
 }
@@ -1829,6 +1831,7 @@ impl EngineCore {
             canvas_clipboard: None,
             last_os_copy_scene_hash: None,
             v05,
+            states_2d: BTreeMap::new(),
             snapshots,
         }
     }
@@ -5588,7 +5591,7 @@ impl EngineCore {
                         false,
                         &self.v05,
                     )?;
-                    Some(loaded)
+                    Some(self.restore_2d_state(&id_owned)?.unwrap_or(loaded))
                 } else if let Some(ref live_path) = path_owned
                     && !live_path.trim().is_empty()
                     && Path::new(live_path).exists()
@@ -5598,7 +5601,7 @@ impl EngineCore {
                         false,
                         &self.v05,
                     )?;
-                    Some(loaded)
+                    Some(self.restore_2d_state(&id_owned)?.unwrap_or(loaded))
                 } else {
                     None
                 }
@@ -5858,6 +5861,11 @@ impl EngineCore {
                     if let Some((blob, ext)) = blob_and_ext {
                         let key = make_raw_2d_blob_key(&slot.id, &rec.meta.id, &ext);
                         rec.meta.raw_blob_key = Some(key.clone());
+                        if let Some(state) = self.states_2d.get(&rec.meta.id)
+                            && let Ok(json) = serde_json::to_vec(state)
+                        {
+                            study.raw_2d_blobs.insert(state_2d_blob_key(&key), json);
+                        }
                         study.raw_2d_blobs.insert(key, blob);
                     }
                 }
@@ -5888,6 +5896,30 @@ impl EngineCore {
             message: receipt.message,
             elapsed_ms: receipt.elapsed_ms,
         })
+    }
+
+    /// Remember how the 2D spectrum now loaded is processed and picked, as that of `spectrum_id`, so
+    /// that it is the same when it is selected again or the study is opened again.
+    pub fn keep_2d_state(&mut self, spectrum_id: &str) {
+        let state = self.v05.inner.lock().ok().and_then(|inner| {
+            inner.active_2d.as_ref().map(|s| crate::v05_engine::State2D {
+                recipe: s.recipe.clone(),
+                cross_peaks: s.cross_peaks.clone(),
+            })
+        });
+        if let Some(state) = state {
+            self.states_2d.insert(spectrum_id.to_owned(), state);
+        }
+    }
+
+    fn restore_2d_state(
+        &self,
+        spectrum_id: &str,
+    ) -> Result<Option<crate::v05_dto::Spectrum2DSummaryDto>, String> {
+        match self.states_2d.get(spectrum_id) {
+            Some(state) => crate::v05_engine::nmr_restore_2d_state(state, &self.v05).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Saves the full study with `include_raw_2d = true`.
@@ -6468,6 +6500,13 @@ impl EngineCore {
                     let raw_2d_ext = raw_blob_key
                         .as_deref()
                         .and_then(infer_ext_from_blob_key);
+                    let state = raw_blob_key
+                        .as_deref()
+                        .and_then(|k| study.raw_2d_blobs.get(&state_2d_blob_key(k)))
+                        .and_then(|json| serde_json::from_slice(json).ok());
+                    if let Some(state) = state {
+                        self.states_2d.insert(extra_spec.meta.id.clone(), state);
+                    }
                     let mut rec =
                         compound_spectrum_record_from_persisted(extra_spec, mults, peaks);
                     rec.raw_blob_key = raw_blob_key;
@@ -14114,6 +14153,12 @@ fn parse_lp_mode(raw: &str) -> Result<LinearPredictionMode, String> {
             "unsupported linear prediction mode `{other}` (expected none, forward, backward, or both)"
         )),
     }
+}
+
+/// Key of the processing and peaks that go with a raw 2D blob. Versions that do not know it leave
+/// it alone.
+fn state_2d_blob_key(raw_blob_key: &str) -> String {
+    format!("{raw_blob_key}.state")
 }
 
 fn make_raw_2d_blob_key(compound_id: &str, spectrum_id: &str, ext: &str) -> String {
