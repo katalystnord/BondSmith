@@ -1,0 +1,14 @@
+Package: bondsmith-egui
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Katalyst Nord <katalystnord@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxrandr2
+Recommends: xdg-desktop-portal
+Section: science
+Priority: optional
+Homepage: https://github.com/katalystnord/BondSmith
+Description: NMR spectra and chemical structures (BondSmith with egui)
+ Draws structures, processes 1D and 2D NMR and LC-MS data, and assigns
+ signals to atoms. This is an experiment: the window of BondSmith rebuilt
+ in Rust, without a web view. It can be installed beside BondSmith itself.

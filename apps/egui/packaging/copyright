@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: BondSmith
+Source: https://github.com/katalystnord/BondSmith
+Comment:
+ The texts for the Rust libraries in the program, and for RDKit, Boost, InChI,
+ CoordGen, maeparser and Better Enums in libchem_rdkit.so, are in the folder
+ "licenses" beside this file. Those of the fonts are beside the fonts, in
+ /usr/lib/bondsmith-egui/assets/fonts.
+
+Files: *

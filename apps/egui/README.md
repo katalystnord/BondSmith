@@ -16,6 +16,14 @@ who knows that one knows this one.
 Without a file it starts empty: drop a spectrum on the window, or use the buttons. It needs the
 Rust version of the workspace.
 
+## Packages for Linux
+
+    apps/egui/packaging/make-packages.sh
+
+makes a `.deb` and an AppImage in `dist/`, for x86-64 systems from Ubuntu 22.04 and Debian 12 on. It
+needs Docker. They include RDKit as BondSmith's own release has it, and can be installed beside
+BondSmith itself.
+
 ## What it does
 
 - **Workspaces** as in the desktop program: Home, Draw, Spectra and Assign (Ctrl+1 to 3), with the

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.katalystnord.bondsmith_egui</id>
+  <name>BondSmith (egui)</name>
+  <summary>Draw structures, process NMR and LC-MS data, assign signals</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="com.katalystnord">
+    <name>Katalyst Nord</name>
+  </developer>
+  <description>
+    <p>
+      The window of BondSmith rebuilt in Rust with egui, without a web view. This is an experiment
+      beside BondSmith's own desktop program, and both can be installed together.
+    </p>
+    <ul>
+      <li>1D and 2D NMR from Bruker, Varian, JEOL and JCAMP-DX, and LC-MS runs as mzML</li>
+      <li>Structures and reaction schemes, drawn or from a name or SMILES</li>
+      <li>Assignment of signals to atoms, with estimated shifts</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">bondsmith-egui.desktop</launchable>
+  <url type="homepage">https://github.com/katalystnord/BondSmith</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/katalystnord/BondSmith/egui-experiment/apps/egui/docs/proton.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+</component>

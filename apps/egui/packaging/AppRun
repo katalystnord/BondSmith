@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts the program in the AppImage. Libraries of the system come first, since they fit its other
+# files; those in "system" only stand in for what is missing.
+here=$(dirname -- "$(readlink -f -- "$0")")/usr/lib/bondsmith-egui
+known=$( (ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)
+# These two read each other's memory and crash when they are of different versions: both or none.
+case $known in
+    *"libxkbcommon-x11.so.0 "*) ;;
+    *) known=$(printf '%s\n' "$known" | grep -v 'libxkbcommon\.so\.0 ') ;;
+esac
+for library in "$here"/system/*; do
+    case $known in
+        *"${library##*/} "*) ;;
+        *) LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$library"; export LD_LIBRARY_PATH ;;
+    esac
+done
+exec "$here/bondsmith-egui" "$@"

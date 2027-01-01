@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=BondSmith (egui)
+GenericName=NMR and Chemical Structures
+Comment=Draw structures, process NMR and LC-MS data, and assign signals
+Exec=bondsmith-egui %F
+Icon=bondsmith-egui
+Terminal=false
+Categories=Science;Chemistry;
+Keywords=NMR;spectra;spectroscopy;LC-MS;molecule;chemistry;Bruker;
+MimeType=application/vnd.bioforhumanity.bondsmith.archive;chemical/x-jcamp-dx;chemical/x-mdl-molfile;chemical/x-mdl-sdfile;chemical/x-cdx;chemical/x-cdxml;
+StartupWMClass=bondsmith-egui
