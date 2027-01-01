@@ -42,6 +42,7 @@ pub enum Do {
     SaveAs,
     ExportFigure,
     ExportStructure,
+    Supporting,
     Quit,
     Undo,
     Redo,
@@ -65,7 +66,7 @@ pub enum Do {
 }
 
 impl Do {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -74,6 +75,7 @@ impl Do {
         Self::SaveAs,
         Self::ExportFigure,
         Self::ExportStructure,
+        Self::Supporting,
         Self::Quit,
         Self::Undo,
         Self::Redo,
@@ -107,6 +109,7 @@ impl Do {
             Self::SaveAs => "Save Study As...",
             Self::ExportFigure => "Export Spectrum...",
             Self::ExportStructure => "Export Structure...",
+            Self::Supporting => "Supporting Information...",
             Self::Quit => "Quit",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -196,7 +199,7 @@ impl BondSmith {
         let on_screen = matches!(self.mode, Mode::Spectra | Mode::Assign) && self.current.is_some();
         let one = on_screen && !self.two && !self.lcms && self.one.is_some();
         match what {
-            Do::Save | Do::SaveAs => self.something(),
+            Do::Save | Do::SaveAs | Do::Supporting => self.something(),
             Do::ExportFigure => on_screen && !self.lcms,
             Do::ExportStructure | Do::CleanUp => self.has_structure(),
             Do::Undo => self.can_undo(),
@@ -226,6 +229,7 @@ impl BondSmith {
             Do::SaveAs => self.save(ctx, true),
             Do::ExportFigure => self.ask_figure(ctx),
             Do::ExportStructure => self.ask_structure(),
+            Do::Supporting => self.open_report(),
             Do::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Do::Undo => self.step(true),
             Do::Redo => self.step(false),
@@ -314,7 +318,7 @@ impl BondSmith {
         }
     }
 
-    const FILE: [Option<Do>; 12] = [
+    const FILE: [Option<Do>; 13] = [
         Some(Do::NewStudy),
         Some(Do::NewCompound),
         None,
@@ -326,6 +330,7 @@ impl BondSmith {
         None,
         Some(Do::ExportFigure),
         Some(Do::ExportStructure),
+        Some(Do::Supporting),
         Some(Do::Quit),
     ];
 
@@ -414,7 +419,13 @@ impl BondSmith {
                 egui::Popup::menu(&r).show(|ui| {
                     self.items(
                         ui,
-                        &[Some(Do::ExportFigure), Some(Do::ExportStructure), None, Some(Do::Report)],
+                        &[
+                            Some(Do::ExportFigure),
+                            Some(Do::ExportStructure),
+                            Some(Do::Supporting),
+                            None,
+                            Some(Do::Report),
+                        ],
                     );
                     ui.separator();
                     self.copy_items(ui);

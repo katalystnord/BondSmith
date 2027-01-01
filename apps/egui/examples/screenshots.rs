@@ -139,6 +139,19 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
     what.atoms = g.atoms.iter().take(9).map(|a| a.id).collect();
     what.arrows = g.arrows.iter().take(1).map(|a| a.id).collect();
     shoot(h, "j-selection");
+    // The study with a spectrum, and a measured mass that is right.
+    let first = h.state().files[0].id;
+    h.state_mut().pick_study(first);
+    h.state_mut().finish();
+    let id = h.state().engine.study_state("").active_id;
+    h.state_mut().measured(&id, Some(121.0650));
+    h.state_mut().open_report();
+    shoot(h, "k-report");
+    if let Ok(to) = std::env::var("REPORT") {
+        h.state_mut().make_report(bondsmith_egui::report::Make::Pdf, std::path::Path::new(&to));
+        h.state_mut().finish();
+    }
+    h.state_mut().report = None;
     h.state_mut().go(Mode::Home);
     h.state_mut().gallery = true;
     shoot(h, "i-examples");

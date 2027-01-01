@@ -64,7 +64,7 @@ left out of integrals and suggestions there.
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
 - These parts of the desktop program, which are shown in their places but cannot be used: Open
-  Lookup, the AI copilot, CASE, Supporting Information, the 3D view, series and kinetics, and batch
+  Lookup, the AI copilot, CASE, the 3D view, series and kinetics, and batch
   processing. Left out altogether: stoichiometry, chiral HPLC and adductomics.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.

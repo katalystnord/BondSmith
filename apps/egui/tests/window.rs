@@ -125,6 +125,10 @@ fn drag(h: &mut Window, from: Pos2, to: Pos2) {
     drag_with(h, from, to, PointerButton::Primary);
 }
 
+fn shows(h: &Window, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
 fn push(h: &mut Window, label: &str) {
     // A heading can have the name of a tool.
     let button = |n: &egui_kittest::Node| n.accesskit_node().role() != egui::accesskit::Role::Label;
@@ -1239,4 +1243,50 @@ fn a_copy_holds_all_formats_and_each_can_be_pasted() {
         event(&mut h, egui::Event::Paste(String::new()));
         assert_eq!(formula(&h), "C9H8O4", "{name}: {:?}", h.state().error);
     }
+}
+
+#[test]
+fn supporting_information_is_checked_and_written() {
+    use bondsmith_egui::report::Make;
+    let folder = Folder::new("report");
+    let mut h = opened();
+    h.state_mut().sketch.typed = "O=CCc1ccccc1".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(Do::Supporting, &ctx);
+    h.run_steps(3);
+    assert!(shows(&h, "Supporting Information Compiler"));
+    assert!(shows(&h, "1 blockers"), "no measured mass");
+
+    // C8H8O + H is 121.0648.
+    let id = h.state().engine.study_state("").active_id;
+    h.state_mut().measured(&id, Some(121.0650));
+    h.run_steps(2);
+    assert!(shows(&h, "0 blockers"));
+    let kept = h.state().engine.compound_characterization(&id).unwrap().clone();
+    assert!(kept.hrms_verified && (kept.hrms_delta_ppm.unwrap() - 1.6).abs() < 0.6, "{kept:?}");
+    h.state_mut().measured(&id, Some(121.0700));
+    h.run_steps(2);
+    assert!(shows(&h, "1 blockers"), "43 ppm off");
+    h.state_mut().measured(&id, Some(121.0650));
+
+    let pdf = folder.0.join("si.pdf");
+    h.state_mut().report.as_mut().unwrap().title = "A test".into();
+    h.state_mut().make_report(Make::Pdf, &pdf);
+    h.state_mut().finish();
+    let (ok, text) = h.state().report.as_ref().unwrap().result.clone().unwrap();
+    assert!(ok, "{text}");
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-1.4"));
+    let word = folder.0.join("si.docx");
+    assert!(word.exists() && folder.0.join("si.nmredata.sdf").exists(), "{text}");
+
+    // The texts again, in a copy of that Word file.
+    let before = std::fs::read(&word).unwrap();
+    h.state_mut().make_report(Make::Update, &word);
+    h.state_mut().finish();
+    let (ok, text) = h.state().report.as_ref().unwrap().result.clone().unwrap();
+    assert!(ok, "{text}");
+    assert!(folder.0.join("si-updated.docx").exists(), "{text}");
+    assert!(std::fs::read(&word).unwrap() == before, "the original stays as it is");
 }

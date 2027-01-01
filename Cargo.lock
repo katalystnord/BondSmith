@@ -584,6 +584,7 @@ dependencies = [
  "chem-clipboard",
  "chem-layout",
  "chem-model",
+ "chem-render",
  "clipboard-rs",
  "eframe",
  "egui",

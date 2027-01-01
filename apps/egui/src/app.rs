@@ -150,11 +150,12 @@ pub enum Together {
 }
 
 #[derive(Debug)]
-enum Picked {
+pub(crate) enum Picked {
     Open(Vec<PathBuf>),
     Save(PathBuf),
     Figure(PathBuf),
     Structure(PathBuf),
+    Report(crate::report::Make, PathBuf),
 }
 
 /// Experiments found in what was opened, to choose from.
@@ -217,6 +218,8 @@ pub struct BondSmith {
     pub before_home: Mode,
     /// Home shows only the examples.
     pub gallery: bool,
+    /// The window for Supporting Information.
+    pub report: Option<crate::report::Report>,
     /// The clipboard for structures.
     pub clip: crate::clip::Clip,
     pub start_at_home: bool,
@@ -305,6 +308,7 @@ impl BondSmith {
             mode: Mode::Home,
             before_home: Mode::Draw,
             gallery: false,
+            report: None,
             clip: crate::clip::Clip::default(),
             start_at_home: true,
             dark: None,
@@ -474,7 +478,7 @@ impl BondSmith {
         });
     }
 
-    fn ask(&self, ctx: &Context, make: impl FnOnce() -> Option<Picked> + Send + 'static) {
+    pub(crate) fn ask(&self, ctx: &Context, make: impl FnOnce() -> Option<Picked> + Send + 'static) {
         let (send, ctx) = (self.send.clone(), ctx.clone());
         std::thread::spawn(move || {
             if let Some(picked) = make() {
@@ -1125,6 +1129,7 @@ impl BondSmith {
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        self.report_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1218,6 +1223,7 @@ impl BondSmith {
                 Picked::Save(path) => self.save_to(&path),
                 Picked::Figure(path) => self.export_figure(&path),
                 Picked::Structure(path) => self.export_structure(&path),
+                Picked::Report(make, path) => self.make_report(make, &path),
             }
         }
         let dropped: Vec<PathBuf> =
@@ -1233,6 +1239,7 @@ impl BondSmith {
             && self.leaving.is_none()
             && self.palette.is_none()
             && self.inserting.is_none()
+            && self.report.is_none()
         {
             self.keys(&ctx);
         }

@@ -76,9 +76,9 @@ const CARDS: [Card; 6] = [
         colors: (0x00d9_7706, 0x00f7_e9d9),
         title: "Supporting Info & Reviewer #2",
         text: "Compile publication-ready SI PDFs, experimental `.docx` text, and NMReData with automated pre-flight checks.",
-        go: None,
+        go: Some(Do::Supporting),
         key: "",
-        chips: &[("Build Supporting Info", None)],
+        chips: &[("Build Supporting Info", Some(Do::Supporting))],
     },
     Card {
         icon: icons::CARD_AI,

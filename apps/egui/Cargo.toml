@@ -14,6 +14,7 @@ bondsmith-engine = { path = "../../crates/bondsmith-engine" }
 chem-clipboard = { path = "../../crates/chem-clipboard" }
 chem-layout = { path = "../../crates/chem-layout" }
 chem-model = { path = "../../crates/chem-model" }
+chem-render = { path = "../../crates/chem-render" }
 nmr-dsp = { path = "../../crates/nmr-dsp" }
 spectra-io = { path = "../../crates/spectra-io" }
 egui = "0.35"
