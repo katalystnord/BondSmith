@@ -19,6 +19,7 @@ use egui::{
 use crate::app::BondSmith;
 use crate::app::Mode;
 use crate::icons::{self, Icon};
+use crate::select::CopyKind;
 use crate::shell::{Do, not_yet};
 use crate::theme::{self, Extra, Face, Look, button, button_with, fact, rule, small, title, wide};
 
@@ -1101,9 +1102,18 @@ impl BondSmith {
                 });
                 rule(ui);
                 title(ui, "Copy as...");
-                if wide(ui, "Copy \u{b7} SMILES", Look { line: theme::primary(), fill: theme::tint(), ink: theme::text(), high: 31.0, ..Look::plain() }).clicked() {
-                    self.copy_smiles(ui.ctx());
-                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (kind, room) = (self.sketch.selection.kind, ui.available_width() - 30.0);
+                    let look = Look { line: theme::primary(), fill: theme::tint(), ink: theme::text(), high: 31.0, ..Look::plain() };
+                    let r = ui.allocate_ui(vec2(room, 31.0), |ui| wide(ui, kind.name(), look)).inner;
+                    if r.on_hover_text(format!("Copy what is selected, or all. {}", kind.keys())).clicked() {
+                        self.copy_as(kind, ui.ctx());
+                    }
+                    let look = Look { high: 31.0, ..Look::plain() };
+                    let r = button_with(ui, "", look, Extra { menu: true, ..Extra::default() });
+                    egui::Popup::menu(&r.on_hover_text("Other formats")).show(|ui| self.copy_items(ui));
+                });
             } else {
                 ui.label(small("Nothing is drawn yet. Files such as .mol, .sdf, .cdx and .cdxml can also be opened, or dropped here."));
             }
@@ -1182,13 +1192,15 @@ impl BondSmith {
         });
     }
 
-    pub(crate) fn copy_smiles(&mut self, ctx: &egui::Context) {
-        match self.engine.export_chemical_format_bytes("smiles") {
-            Ok((bytes, ..)) => {
-                ctx.copy_text(String::from_utf8_lossy(&bytes).trim().to_owned());
-                self.message = "Copied the SMILES".into();
+    /// Ways to copy, in a menu.
+    pub(crate) fn copy_items(&mut self, ui: &mut Ui) {
+        ui.set_min_width(230.0);
+        for kind in CopyKind::ALL {
+            let b = egui::Button::new(format!("Copy {}", kind.name())).shortcut_text(kind.keys());
+            if ui.add_enabled(self.has_structure(), b).clicked() {
+                self.copy_as(kind, ui.ctx());
+                ui.close();
             }
-            Err(e) => self.error = Some(e),
         }
     }
 

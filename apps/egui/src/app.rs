@@ -217,6 +217,8 @@ pub struct BondSmith {
     pub before_home: Mode,
     /// Home shows only the examples.
     pub gallery: bool,
+    /// The clipboard for structures.
+    pub clip: crate::clip::Clip,
     pub start_at_home: bool,
     /// The dark or the light colors. `None`: as the computer's.
     pub dark: Option<bool>,
@@ -303,6 +305,7 @@ impl BondSmith {
             mode: Mode::Home,
             before_home: Mode::Draw,
             gallery: false,
+            clip: crate::clip::Clip::default(),
             start_at_home: true,
             dark: None,
             show_tree: true,

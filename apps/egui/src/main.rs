@@ -26,6 +26,7 @@ fn run(multisampling: u16, files: Vec<PathBuf>) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = bondsmith_egui::app::BondSmith::new(&cc.egui_ctx);
+            app.clip = bondsmith_egui::clip::Clip::system();
             app.remember(cc.storage);
             app.open_paths(&files);
             Ok(Box::new(app))

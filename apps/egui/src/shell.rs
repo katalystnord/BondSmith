@@ -416,10 +416,8 @@ impl BondSmith {
                         ui,
                         &[Some(Do::ExportFigure), Some(Do::ExportStructure), None, Some(Do::Report)],
                     );
-                    if ui.add_enabled(self.has_structure(), egui::Button::new("Copy SMILES")).clicked() {
-                        self.copy_smiles(ui.ctx());
-                        ui.close();
-                    }
+                    ui.separator();
+                    self.copy_items(ui);
                 });
                 let now = self.engine.active_style_id.clone();
                 let name = STYLES.iter().find(|s| s.1 == now).map_or("Other", |s| s.0);

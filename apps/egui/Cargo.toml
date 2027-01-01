@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 bondsmith-engine = { path = "../../crates/bondsmith-engine" }
+chem-clipboard = { path = "../../crates/chem-clipboard" }
 chem-layout = { path = "../../crates/chem-layout" }
 chem-model = { path = "../../crates/chem-model" }
 nmr-dsp = { path = "../../crates/nmr-dsp" }
@@ -28,6 +29,7 @@ rfd = "0.17"
 
 # GNOME on Wayland draws no window frames; this makes winit draw one.
 [target.'cfg(target_os = "linux")'.dependencies]
+clipboard-rs = { version = "0.3.7", default-features = false, features = ["wayland"] }
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
 
 [dev-dependencies]

@@ -2,6 +2,7 @@
 
 use bondsmith_engine::draw_ops::DrawOp;
 use bondsmith_engine::scheme_ops::{self, AlignMode, Resolved, SchemeSelection};
+use chem_clipboard::{ClipboardReadResult, CopyProfile};
 use chem_model::{AtomId, BondId, SceneGraph};
 use egui::{
     CursorIcon, Event, Key, Modifiers, Painter, PointerButton, Pos2, Rect, Shape, Stroke, StrokeKind, Ui,
@@ -10,7 +11,7 @@ use egui::{
 
 use crate::app::{BondSmith, Mode};
 use crate::structure::{Paper, Pen, Under, molecule, place, thing_rects, under};
-use crate::theme::{self, Extra, Look, button, button_with};
+use crate::theme::{self, Extra, Look, button, button_with, keys};
 
 /// What the mouse is doing with the selection.
 #[derive(Debug, Clone)]
@@ -21,15 +22,52 @@ pub enum Held {
     Turn { around: Pos2, from: Pos2 },
 }
 
+/// What a copy is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CopyKind {
+    #[default]
+    Vector,
+    Office,
+    Smiles,
+    Key,
+}
+
+impl CopyKind {
+    pub const ALL: [Self; 4] = [Self::Vector, Self::Office, Self::Smiles, Self::Key];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vector => "Vector \u{b7} Universal",
+            Self::Office => "Vector \u{b7} MS Office (SVG first)",
+            Self::Smiles => "SMILES",
+            Self::Key => "InChIKey",
+        }
+    }
+
+    #[must_use]
+    pub fn keys(self) -> String {
+        match self {
+            Self::Vector => keys("C", false),
+            Self::Office => keys("Alt+C", true),
+            Self::Smiles => keys("Alt+C", false),
+            Self::Key => String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Selection {
     pub what: Resolved,
     /// Draw around things instead of pulling up a box.
     pub lasso: bool,
     held: Option<Held>,
-    /// The text that was copied along with the last selection. When it comes back, the selection
-    /// itself is pasted, with all that text cannot hold.
-    copied: Option<String>,
+    /// The drawing that was copied last. When it comes back it is pasted beside itself.
+    copied: Option<Vec<u8>>,
+    /// V went down as a letter, or the paste is done.
+    typed_v: bool,
+    /// How copies are made.
+    pub kind: CopyKind,
     /// How often that was pasted, so that copies do not lie on each other.
     pasted: u8,
 }
@@ -375,22 +413,40 @@ impl BondSmith {
             return;
         }
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        let (mut copy, mut cut, mut paste) = (false, false, None);
+        let (mut copy, mut cut, mut paste) = (None, false, None);
+        let mut typed = self.sketch.selection.typed_v;
         ctx.input(|i| {
             for e in &i.events {
                 match e {
-                    Event::Copy => copy = true,
+                    Event::Copy => {
+                        copy = Some(match (i.modifiers.alt, i.modifiers.shift) {
+                            (true, true) => CopyKind::Office,
+                            (true, false) => CopyKind::Smiles,
+                            _ => CopyKind::Vector,
+                        });
+                    }
                     Event::Cut => cut = true,
-                    Event::Paste(text) => paste = Some(text.clone()),
+                    Event::Paste(text) => (paste, typed) = (Some(text.clone()), true),
+                    // egui tells of Ctrl+V only if there is text. When V comes up that never went
+                    // down, it was that, and there is something else to paste.
+                    Event::Key { key: Key::V, pressed, .. } => {
+                        if !pressed && !typed {
+                            paste = Some(String::new());
+                        }
+                        typed = *pressed;
+                    }
                     _ => {}
                 }
             }
         });
-        if copy || cut {
-            self.copy_selected(ctx);
-            if cut && !self.sketch.selection.what.is_empty() {
+        self.sketch.selection.typed_v = typed;
+        if cut {
+            self.copy_as(CopyKind::Vector, ctx);
+            if !self.sketch.selection.what.is_empty() {
                 self.delete_selected();
             }
+        } else if let Some(kind) = copy {
+            self.copy_as(kind, ctx);
         }
         if let Some(text) = paste {
             self.paste(&text);
@@ -447,8 +503,9 @@ impl BondSmith {
         self.edit_selected(&DrawOp::DuplicateSelection { selection, dx: by, dy: by });
     }
 
-    /// Copy what is selected, or all when nothing is.
-    fn copy_selected(&mut self, ctx: &egui::Context) {
+    /// Copy what is selected, or else all of the drawing.
+    pub fn copy_as(&mut self, kind: CopyKind, ctx: &egui::Context) {
+        self.sketch.selection.kind = kind;
         let mut what = self.sketch.selection.what.clone();
         if what.is_empty() {
             what = within(&self.engine.scene, |_| true);
@@ -457,33 +514,84 @@ impl BondSmith {
             return;
         }
         let part = scheme_ops::extract_fragment(&self.engine.scene, &what);
-        let text = chem_model::naming::scene_to_smiles(&part)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "BondSmith drawing".into());
-        let receipt = match self.engine.copy_selection_to_canvas_clipboard(&named(&what)) {
-            Ok(r) => r,
-            Err(e) => {
-                self.error = Some(e);
+        let profile = match kind {
+            CopyKind::Vector => CopyProfile::UniversalMac,
+            CopyKind::Office => CopyProfile::MsOfficeSvgFirst,
+            CopyKind::Smiles => {
+                match chem_model::naming::scene_to_smiles(&part).filter(|s| !s.is_empty()) {
+                    Some(text) => {
+                        self.message = format!("Copied the SMILES {text}");
+                        ctx.copy_text(text);
+                    }
+                    None => self.error = Some("This has no SMILES.".into()),
+                }
+                return;
+            }
+            CopyKind::Key => {
+                self.engine.refresh_properties(true);
+                let key = self.engine.properties.inchi_key.clone();
+                if bondsmith_engine::is_valid_inchikey(&key) {
+                    self.message = format!("Copied the InChIKey {key}");
+                    ctx.copy_text(key);
+                } else {
+                    self.error = Some("This has no InChIKey.".into());
+                }
                 return;
             }
         };
-        self.message = receipt.message;
-        ctx.copy_text(text.clone());
-        self.sketch.selection.copied = Some(text);
-        self.sketch.selection.pasted = 0;
+        let copied = self.engine.copy_selection_to_canvas_clipboard(&named(&what));
+        // The engine makes pictures of all that is drawn, so for a moment only this is.
+        let all = std::mem::replace(&mut self.engine.scene, part);
+        let made = self.engine.build_clipboard_write_payload();
+        self.engine.scene = all;
+        let done = copied.and(made).and_then(|copy| {
+            let drawing = copy.scene_json.clone();
+            self.clip.put(copy, profile).map(|()| drawing)
+        });
+        match done {
+            Ok(drawing) => {
+                self.sketch.selection.copied = Some(drawing);
+                self.sketch.selection.pasted = 0;
+                self.message = "Copied as a drawing, SVG, PDF, CDX and picture".into();
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
-    /// Paste what was copied here, or draw the SMILES or name that comes from elsewhere.
+    /// Paste a structure from the clipboard. `text` is what is there as text.
     fn paste(&mut self, text: &str) {
-        if self.sketch.selection.copied.as_deref() != Some(text.trim()) {
-            self.sketch.typed = text.trim().to_owned();
+        let found = self.clip.get();
+        if let ClipboardReadResult::SceneJson(drawing) = &found
+            && self.sketch.selection.copied.as_ref() == Some(drawing)
+        {
+            self.sketch.pen = Pen::Move;
+            self.sketch.selection.pasted = self.sketch.selection.pasted % 12 + 1;
+            let by = f64::from(self.bond_length()) * f64::from(self.sketch.selection.pasted);
+            self.edit_selected(&DrawOp::PasteFragment { dx: by, dy: by });
+            return;
+        }
+        // CDXML and MOL files also come as text.
+        let (plain, text) = match &found {
+            ClipboardReadResult::PlainText(t) => (true, t.clone()),
+            ClipboardReadResult::Empty => (true, text.to_owned()),
+            _ => (false, String::new()),
+        };
+        // Names are looked up, too.
+        let line = text.trim();
+        if plain && !line.is_empty() && !line.contains('\n') && !line.starts_with(['{', '<']) {
+            self.sketch.typed = line.to_owned();
             self.insert_typed(false);
             return;
         }
-        self.sketch.pen = Pen::Move;
-        self.sketch.selection.pasted = self.sketch.selection.pasted % 12 + 1;
-        let by = f64::from(self.bond_length()) * f64::from(self.sketch.selection.pasted);
-        self.edit_selected(&DrawOp::PasteFragment { dx: by, dy: by });
+        let found = if plain { ClipboardReadResult::PlainText(text) } else { found };
+        if let Some(receipt) = self.act(|e| e.smart_paste_from_result(found, None, None)) {
+            self.sketch.pen = Pen::Move;
+            self.message = receipt.message;
+            self.sketch.suggestions.clear();
+            self.sketch.look = None;
+            self.sketch.selection.what =
+                scheme_ops::resolve(&self.engine.scene, &receipt.created).unwrap_or_default();
+        }
     }
 
     /// What can be done with the selection, in the bar above the drawing.

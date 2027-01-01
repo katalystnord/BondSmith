@@ -662,9 +662,21 @@ fn many_atoms_are_selected_moved_turned_and_copied() {
     let quarter = (turned.to_degrees() - 90.0).rem_euclid(360.0);
     assert!(quarter.min(360.0 - quarter) < 0.5, "a quarter to the right: {quarter}");
 
-    // Copied and pasted; the text that goes along is a SMILES.
+    // Copied and pasted. There is no text with it, so egui tells only that V came up.
     event(&mut h, egui::Event::Copy);
-    event(&mut h, egui::Event::Paste("c1ccccc1".into()));
+    let up = |h: &mut Window| {
+        event(
+            h,
+            egui::Event::Key {
+                key: Key::V,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+        );
+    };
+    up(&mut h);
     assert_eq!(formula(&h), "C14H18O", "{:?}", h.state().error);
     assert_eq!(count(&h), (6, 6), "the copy is selected");
     h.key_press(Key::Delete);
@@ -673,8 +685,11 @@ fn many_atoms_are_selected_moved_turned_and_copied() {
     undo(&mut h);
     assert_eq!(formula(&h), "C14H18O");
     // From elsewhere.
+    h.state_mut().clip = bondsmith_egui::clip::Clip::default();
     event(&mut h, egui::Event::Paste("CC#N".into()));
     assert_eq!(formula(&h), "C16H21NO");
+    up(&mut h);
+    assert_eq!(formula(&h), "C16H21NO", "pasted once");
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
     h.run_steps(2);
     assert_eq!(count(&h).0, h.state().engine.scene.atoms.len());
@@ -1191,4 +1206,37 @@ fn the_dark_theme_changes_the_window_and_not_the_figures() {
     push(&mut h, "Light theme");
     assert!(!h.ctx.style_of(h.ctx.theme()).visuals.dark_mode);
     bondsmith_egui::theme::look(&h.ctx.clone(), false);
+}
+
+#[test]
+fn a_copy_holds_all_formats_and_each_can_be_pasted() {
+    use bondsmith_egui::{clip::Clip, select::CopyKind};
+    let mut h = window();
+    push(&mut h, "Draw");
+    h.state_mut().sketch.typed = "CC(=O)Oc1ccccc1C(=O)O".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    h.state_mut().copy_as(CopyKind::Office, &ctx);
+    let Clip::Holding(all) = std::mem::take(&mut h.state_mut().clip) else { panic!("{:?}", h.state().error) };
+    let names: Vec<&str> = all.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names[0], "application/vnd.bioforhumanity.chem+json");
+    let place = |n: &str| names.iter().position(|m| *m == n).unwrap();
+    assert!(place("image/svg+xml") < place("application/pdf"), "{names:?}");
+    for (name, start) in [
+        ("image/svg+xml", b"<".as_slice()),
+        ("application/pdf", b"%PDF-1.4"),
+        ("image/png", b"\x89PNG"),
+        ("chemical/x-cdx", b"VjCD0100"),
+        ("chemical/x-cdxml", b"<?xml"),
+    ] {
+        let f = all[place(name)].clone();
+        assert!(f.1.starts_with(start), "{name}");
+        // As if only this came from another program, into an empty compound.
+        let mut h = window();
+        push(&mut h, "Draw");
+        h.state_mut().clip = Clip::Holding(vec![f]);
+        event(&mut h, egui::Event::Paste(String::new()));
+        assert_eq!(formula(&h), "C9H8O4", "{name}: {:?}", h.state().error);
+    }
 }
