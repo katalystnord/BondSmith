@@ -29,7 +29,8 @@ chmod +x $download/appimagetool
 
 cargo build --locked --release -p $name
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-debian="$version+egui$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d).$COMMIT"
+# The number of commits makes each build newer than the one before, which apt goes by.
+debian="$version+git$COUNT.$COMMIT"
 
 # ---- The program and what it reads, the same for both packages ----------------------------------
 

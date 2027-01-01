@@ -22,6 +22,7 @@ docker build -q -t bondsmith-egui-packages - <"$here/Dockerfile" >/dev/null
 docker run --rm --user "$(id -u):$(id -g)" \
     -e HOME=/work/home -e CARGO_HOME=/work/cargo -e CARGO_TARGET_DIR=/work/target \
     -e COMMIT="$(git -C "$root" rev-parse --short=8 HEAD)" \
+    -e COUNT="$(git -C "$root" rev-list --count HEAD)" \
     -e SOURCE_DATE_EPOCH="$(git -C "$root" log -1 --format=%ct)" \
     -v "$work:/work" -v "$root/dist:/dist" -w /work/src \
     bondsmith-egui-packages sh apps/egui/packaging/in-docker.sh
