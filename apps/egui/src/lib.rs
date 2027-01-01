@@ -3,8 +3,10 @@
 //! All chemistry and signal processing is in `bondsmith-engine` and `nmr-dsp`. This crate shows
 //! their results and turns what the mouse does into calls to them.
 
+pub mod amounts;
 pub mod app;
 pub mod batch;
+pub mod case;
 pub mod clip;
 pub mod home;
 pub mod icons;

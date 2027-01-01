@@ -65,11 +65,13 @@ pub enum Do {
     Solid,
     Series,
     Batch,
+    Case,
+    Amounts,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -101,6 +103,8 @@ impl Do {
         Self::Solid,
         Self::Series,
         Self::Batch,
+        Self::Case,
+        Self::Amounts,
         Self::Guide,
     ];
 
@@ -138,6 +142,8 @@ impl Do {
             Self::Solid => "3D View...",
             Self::Series => "Series & Kinetics...",
             Self::Batch => "Batch NMR...",
+            Self::Case => "Compare Structures (CASE)...",
+            Self::Amounts => "Amounts (Stoichiometry)...",
             Self::Guide => "Guide Book",
         }
     }
@@ -283,6 +289,8 @@ impl BondSmith {
             Do::Solid => self.open_solid(),
             Do::Series => self.open_series(),
             Do::Batch => self.open_batch(),
+            Do::Case => self.open_case(),
+            Do::Amounts => self.open_amounts(),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }
@@ -350,7 +358,22 @@ impl BondSmith {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| self.items(ui, &Self::FILE));
             ui.menu_button("Edit", |ui| {
-                self.items(ui, &[Some(Do::Undo), Some(Do::Redo), None, Some(Do::Insert), Some(Do::CleanUp)]);
+                self.items(
+                    ui,
+                    &[
+                        Some(Do::Undo),
+                        Some(Do::Redo),
+                        None,
+                        Some(Do::Insert),
+                        Some(Do::CleanUp),
+                        None,
+                        Some(Do::Solid),
+                        Some(Do::Amounts),
+                        Some(Do::Series),
+                        Some(Do::Batch),
+                        Some(Do::Case),
+                    ],
+                );
             });
             ui.menu_button("View", |ui| {
                 let all = [

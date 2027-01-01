@@ -1454,3 +1454,74 @@ fn a_folder_of_samples_is_seen_first_and_then_taken_in() {
     assert!(names.contains(&"A1".into()) && names.contains(&"A2".into()), "{names:?}");
     assert_eq!(h.state().spectra.len(), 1, "one for the compound on screen");
 }
+
+#[test]
+fn of_three_isomers_the_right_one_comes_first() {
+    use bondsmith_egui::case::Candidate;
+    let mut h = window();
+    h.state_mut().sketch.typed = "COc1cccc(Br)c1".into();
+    h.state_mut().draw_typed();
+    h.state_mut().open_case();
+    h.run_steps(2);
+    let c = h.state_mut().case.as_mut().unwrap();
+    assert_eq!((c.candidates.len(), c.seen.formula.as_str(), c.seen.mass.as_str()), (2, "C7H7BrO", ""));
+    c.candidates[0].name = "meta".into();
+    c.candidates[1] = Candidate { name: "para".into(), smiles: "COc1ccc(Br)cc1".into() };
+    c.candidates.push(Candidate { name: "ortho".into(), smiles: "COc1ccccc1Br".into() });
+    c.candidates.push(Candidate { name: "other".into(), smiles: "COc1ccc(Cl)cc1".into() });
+    // 4-Bromoanisole in CDCl3.
+    c.seen.proton = "7.37, 6.78, 3.78".into();
+    c.seen.carbon = "158.7, 132.2, 115.7, 112.8, 55.4".into();
+    c.seen.hmbc = "3.78 / 158.7\n7.37 / 158.7\n6.78 / 112.8".into();
+    // The buttons move down as the list grows.
+    h.run_steps(3);
+    push(&mut h, "Compare");
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    let r = h.state().case.as_ref().unwrap().report.as_ref().unwrap();
+    let order: Vec<_> = r.ranked_candidates.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!((order[0], order[3]), ("para", "other"), "{order:?}");
+    assert!(r.ranked_candidates[3].gate_report.failed_count > 0, "another formula");
+    let before = h.state().compounds.len();
+    // The last four are in the window, the others behind it.
+    let all: Vec<_> = h.get_all_by_label("Draw").map(|n| n.rect().center()).collect();
+    click(&mut h, all[all.len() - 4]);
+    h.run_steps(3);
+    assert!(h.state().case.is_none());
+    assert_eq!(h.state().compounds.len(), before + 1);
+    assert_eq!(h.state().engine.properties.label, "para");
+}
+
+#[test]
+fn amounts_follow_from_the_scheme_and_stay_when_closed() {
+    use bondsmith_egui::amounts::Form;
+    let mut h = window();
+    h.state_mut().act(|e| e.load_smiles("OB(O)c1ccccc1"));
+    h.state_mut().open_amounts();
+    h.run_steps(2);
+    let a = h.state_mut().amounts.as_mut().unwrap();
+    assert_eq!((a.lines.len(), a.lines[0].row.formula.as_str()), (1, "C6H7BO2"));
+    a.add("Et3N").unwrap();
+    a.add("C2H6O").unwrap();
+    assert!(a.add("no such thing").is_err());
+    a.scale = 2.0;
+    a.lines[1].row.equivalents = 1.5;
+    (a.lines[1].form, a.lines[1].value) = (Form::Liquid, 0.726);
+    (a.lines[2].form, a.lines[2].value) = (Form::Molar, 0.5);
+    a.strength = 0.1;
+    let t = a.table();
+    let rows = &t.table.rows;
+    assert!((rows[0].mass_mg - 2.0 * 121.93).abs() < 0.1, "{}", rows[0].mass_mg);
+    // 3 mmol of 101.19 g/mol at 0.726 g/mL.
+    assert!((rows[1].volume_ul.unwrap() - 418.1).abs() < 0.5, "{:?}", rows[1].volume_ul);
+    assert!((rows[2].volume_ul.unwrap() - 4000.0).abs() < 1e-6);
+    assert!((t.solvent_volume_ml.unwrap() - 20.0).abs() < 1e-6);
+    h.run_steps(3);
+    push(&mut h, "Close");
+    h.run_steps(2);
+    assert!(h.state().amounts.is_none());
+    h.state_mut().open_amounts();
+    assert_eq!(h.state().amounts.as_ref().unwrap().lines.len(), 3, "as it was left");
+    assert_eq!(h.state().error, None);
+}

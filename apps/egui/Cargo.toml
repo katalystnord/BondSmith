@@ -10,6 +10,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bondsmith-ai = { path = "../../crates/bondsmith-ai" }
 bondsmith-engine = { path = "../../crates/bondsmith-engine" }
 chem-clipboard = { path = "../../crates/chem-clipboard" }
 chem-layout = { path = "../../crates/chem-layout" }

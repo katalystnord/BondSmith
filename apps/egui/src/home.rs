@@ -69,7 +69,7 @@ const CARDS: [Card; 6] = [
         text: "Split structure-to-spectrum assignment, 1-click Hungarian peak matching, and shift prediction.",
         go: Some(Do::Assign),
         key: "3",
-        chips: &[("Assign View", Some(Do::Assign)), ("Rank Isomers (CASE)", None)],
+        chips: &[("Assign View", Some(Do::Assign)), ("Rank Isomers (CASE)", Some(Do::Case))],
     },
     Card {
         icon: icons::CARD_REPORT,

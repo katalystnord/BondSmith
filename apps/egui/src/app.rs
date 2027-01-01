@@ -222,6 +222,11 @@ pub struct BondSmith {
     pub gallery: bool,
     /// The window for the molecule in 3D.
     pub solid: Option<crate::view3d::Solid>,
+    /// The window for what to weigh, and what was typed there for each compound.
+    pub amounts: Option<crate::amounts::Amounts>,
+    pub(crate) weighed: BTreeMap<(u32, String), crate::amounts::Amounts>,
+    /// The window for comparing structures.
+    pub case: Option<crate::case::Case>,
     /// The window for the samples of a folder.
     pub batch: Option<crate::batch::Batch>,
     /// The window for spectra measured one after another.
@@ -320,6 +325,9 @@ impl BondSmith {
             solid: None,
             series: None,
             batch: None,
+            case: None,
+            amounts: None,
+            weighed: BTreeMap::new(),
             clip: crate::clip::Clip::default(),
             start_at_home: true,
             dark: None,
@@ -634,6 +642,15 @@ impl BondSmith {
         self.spectra = self.engine.list_compound_spectra(None).unwrap_or_default();
         let ids: BTreeSet<&String> = self.spectra.iter().map(|s| &s.id).collect();
         self.shown.retain(|id| ids.contains(id));
+    }
+
+    /// The 2D spectra of this compound that were looked at.
+    pub(crate) fn sessions2(&mut self) -> Vec<Arc<Loaded2DSession>> {
+        let now = if self.two { self.session2() } else { None };
+        let on_screen = self.current.as_ref().filter(|_| self.two);
+        let old = self.kept.iter().filter(|(id, _)| Some(*id) != on_screen);
+        let old = old.filter(|(id, _)| self.spectra.iter().any(|s| s.id == **id)).map(|(_, s)| s.clone());
+        old.chain(now).collect()
     }
 
     pub(crate) fn keep_look(&mut self) {
@@ -1144,6 +1161,8 @@ impl BondSmith {
         self.solid_window(ctx);
         self.series_window(ctx);
         self.batch_window(ctx);
+        self.case_window(ctx);
+        self.amounts_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1259,6 +1278,8 @@ impl BondSmith {
             && self.solid.is_none()
             && self.series.is_none()
             && self.batch.is_none()
+            && self.case.is_none()
+            && self.amounts.is_none()
         {
             self.keys(&ctx);
         }

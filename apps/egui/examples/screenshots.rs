@@ -164,6 +164,27 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
     h.state_mut().solid.as_mut().unwrap().style = bondsmith_egui::view3d::Style::Full;
     shoot(h, "l-solid-full");
     h.state_mut().solid = None;
+    h.state_mut().open_case();
+    let c = h.state_mut().case.as_mut().unwrap();
+    let all = [("para", "COc1ccc(Br)cc1"), ("meta", "COc1cccc(Br)c1"), ("ortho", "COc1ccccc1Br")];
+    c.candidates = all
+        .map(|(name, smiles)| bondsmith_egui::case::Candidate { name: name.into(), smiles: smiles.into() })
+        .to_vec();
+    c.seen.formula = "C7H7BrO".into();
+    c.seen.proton = "7.37, 6.78, 3.78".into();
+    c.seen.carbon = "158.7, 132.2, 115.7, 112.8, 55.4".into();
+    h.state_mut().compare();
+    h.state_mut().finish();
+    shoot(h, "o-case");
+    h.state_mut().case = None;
+    h.state_mut().open_amounts();
+    let a = h.state_mut().amounts.as_mut().unwrap();
+    for name in ["K2CO3", "Et3N", "Pd(PPh3)4"] {
+        a.add(name).unwrap();
+    }
+    a.strength = 0.2;
+    shoot(h, "p-amounts");
+    h.state_mut().amounts = None;
     if let Some(folder) = std::env::var_os("SERIES") {
         use bondsmith_egui::series::Signal;
         h.state_mut().open_path(std::path::Path::new(&folder));
