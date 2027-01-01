@@ -5202,6 +5202,25 @@ impl EngineCore {
         Ok(out)
     }
 
+    /// Names of the LC-MS runs whose data a saved study would not hold: the file is too large, or
+    /// it is not there any more.
+    #[must_use]
+    pub fn lcms_runs_without_data(&self) -> Vec<String> {
+        let limit = crate::v05_engine::MAX_CACHED_MZML_RAW_BYTES as u64;
+        let fits = |r: &CompoundSpectrumRecord| {
+            let path = r.source_path.as_deref().filter(|p| !p.trim().is_empty());
+            r.raw_2d_blob.is_some()
+                || path
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .is_some_and(|m| m.len() <= limit)
+        };
+        self.extra_spectra
+            .iter()
+            .filter(|r| r.kind == CompoundSpectrumKind::LcMs && !fits(r))
+            .map(|r| r.name.clone())
+            .collect()
+    }
+
     /// Moves a spectrum within its compound or to another one, placing it before `before_id`
     /// (or last). Returns the id of the moved spectrum, which is new when the compound changed.
     pub fn move_spectrum(
@@ -5868,6 +5887,14 @@ impl EngineCore {
                         }
                         study.raw_2d_blobs.insert(key, blob);
                     }
+                }
+                if include_raw_2d
+                    && extra_rec.kind == CompoundSpectrumKind::LcMs
+                    && let Some(blob) = lcms_blob(extra_rec)
+                {
+                    let key = make_raw_2d_blob_key(&slot.id, &rec.meta.id, "mzml");
+                    rec.meta.raw_blob_key = Some(key.clone());
+                    study.raw_2d_blobs.insert(key, blob);
                 }
                 compound.spectra.insert(rec.meta.id.clone(), rec);
             }
@@ -14165,6 +14192,19 @@ fn parse_lp_mode(raw: &str) -> Result<LinearPredictionMode, String> {
             "unsupported linear prediction mode `{other}` (expected none, forward, backward, or both)"
         )),
     }
+}
+
+/// The `.mzML` file of an LC-MS run, to be kept in the study. `None` when it is larger than a
+/// study can hold, or gone.
+fn lcms_blob(rec: &CompoundSpectrumRecord) -> Option<Vec<u8>> {
+    if let Some(blob) = &rec.raw_2d_blob {
+        return Some(blob.clone());
+    }
+    let path = Path::new(rec.source_path.as_deref().filter(|p| !p.trim().is_empty())?);
+    let size = std::fs::metadata(path).ok()?.len();
+    (size <= crate::v05_engine::MAX_CACHED_MZML_RAW_BYTES as u64)
+        .then(|| std::fs::read(path).ok())
+        .flatten()
 }
 
 /// Key of the processing and peaks that go with a raw 2D blob. Versions that do not know it leave

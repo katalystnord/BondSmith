@@ -194,7 +194,7 @@ pub const MAX_PACKAGED_2D_BLOB_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum `.mzML` file size (64 MiB) whose raw bytes are retained in memory on
 /// [`LoadedMzmlSession`] so downstream PDA homogeneity analysis works even if the temporary
 /// input file is cleaned up (e.g. WASM `InputFile::drop`).
-const MAX_CACHED_MZML_RAW_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_CACHED_MZML_RAW_BYTES: usize = 64 * 1024 * 1024;
 
 /// Loaded `.mzML` LC-MS / HRMS run cached inside [`V05SessionState`].
 #[derive(Debug, Clone)]
@@ -4664,6 +4664,47 @@ fn ms_load_mzml_streaming_large(
         pda_matrix,
         raw_mzml_bytes: None,
     });
+    Ok(summary)
+}
+
+/// Loads an LC-MS run whose `.mzML` data was kept in a study.
+pub fn ms_load_mzml_from_blob_impl(
+    blob: &[u8],
+    v05: &V05SessionState,
+) -> Result<MzmlSummaryDto, String> {
+    if blob.len() > MAX_CACHED_MZML_RAW_BYTES {
+        return Err(format!(
+            "the embedded mzML data has {} bytes, more than the allowed {MAX_CACHED_MZML_RAW_BYTES}",
+            blob.len()
+        ));
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "bondsmith-chemz-ms-{}-{}",
+        std::process::id(),
+        Uuid::now_v7().simple()
+    ));
+    #[allow(unused_mut)]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&dir)
+        .map_err(|e| format!("failed to create a temporary folder: {e}"))?;
+    let file = dir.join("embedded.mzML");
+    let loaded = fs::write(&file, blob)
+        .map_err(|e| format!("failed to stage the embedded mzML data: {e}"))
+        .and_then(|()| ms_load_mzml_impl(&file.to_string_lossy(), v05));
+    let _ = fs::remove_dir_all(&dir);
+    let mut summary = loaded?;
+    summary.loaded_path.clear();
+    if let Ok(mut guard) = v05.inner.lock()
+        && let Some(run) = guard.active_mzml.as_mut()
+    {
+        run.source_path = PathBuf::new();
+    }
     Ok(summary)
 }
 
