@@ -156,6 +156,7 @@ pub(crate) enum Picked {
     Figure(PathBuf),
     Structure(PathBuf),
     Report(crate::report::Make, PathBuf),
+    Solid(PathBuf),
 }
 
 /// Experiments found in what was opened, to choose from.
@@ -218,6 +219,10 @@ pub struct BondSmith {
     pub before_home: Mode,
     /// Home shows only the examples.
     pub gallery: bool,
+    /// The window for the molecule in 3D.
+    pub solid: Option<crate::view3d::Solid>,
+    /// The window for spectra measured one after another.
+    pub series: Option<crate::series::Series>,
     /// The window for Supporting Information.
     pub report: Option<crate::report::Report>,
     /// The clipboard for structures.
@@ -309,6 +314,8 @@ impl BondSmith {
             before_home: Mode::Draw,
             gallery: false,
             report: None,
+            solid: None,
+            series: None,
             clip: crate::clip::Clip::default(),
             start_at_home: true,
             dark: None,
@@ -1130,6 +1137,8 @@ impl BondSmith {
 
     fn dialogs(&mut self, ctx: &Context) {
         self.report_window(ctx);
+        self.solid_window(ctx);
+        self.series_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1223,6 +1232,7 @@ impl BondSmith {
                 Picked::Save(path) => self.save_to(&path),
                 Picked::Figure(path) => self.export_figure(&path),
                 Picked::Structure(path) => self.export_structure(&path),
+                Picked::Solid(path) => self.save_xyz(&path),
                 Picked::Report(make, path) => self.make_report(make, &path),
             }
         }
@@ -1240,6 +1250,8 @@ impl BondSmith {
             && self.palette.is_none()
             && self.inserting.is_none()
             && self.report.is_none()
+            && self.solid.is_none()
+            && self.series.is_none()
         {
             self.keys(&ctx);
         }

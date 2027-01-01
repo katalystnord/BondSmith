@@ -152,6 +152,35 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
         h.state_mut().finish();
     }
     h.state_mut().report = None;
+    h.state_mut().new_compound();
+    h.state_mut().sketch.typed = "CC(C)Cc1ccc(cc1)[C@H](C)C(=O)O".into();
+    h.state_mut().draw_typed();
+    h.state_mut().open_solid();
+    h.state_mut().find_conformers();
+    h.state_mut().finish();
+    let s = h.state_mut().solid.as_mut().unwrap();
+    (0..4).for_each(|i| s.pick(i));
+    shoot(h, "l-solid");
+    h.state_mut().solid.as_mut().unwrap().style = bondsmith_egui::view3d::Style::Full;
+    shoot(h, "l-solid-full");
+    h.state_mut().solid = None;
+    if let Some(folder) = std::env::var_os("SERIES") {
+        use bondsmith_egui::series::Signal;
+        h.state_mut().open_path(std::path::Path::new(&folder));
+        h.run_steps(3);
+        if h.state().choice.is_some() {
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+        }
+        h.state_mut().finish();
+        h.state_mut().open_series();
+        let s = h.state_mut().series.as_mut().unwrap();
+        s.signals =
+            [(7.7, 6.7, 3), (4.5, 3.5, 1)].map(|(high, low, count)| Some(Signal { high, low, count }));
+        s.refit();
+        shoot(h, "m-series");
+        h.state_mut().series = None;
+    }
     h.state_mut().go(Mode::Home);
     h.state_mut().gallery = true;
     shoot(h, "i-examples");

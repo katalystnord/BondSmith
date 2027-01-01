@@ -62,11 +62,13 @@ pub enum Do {
     AutoPick,
     Report,
     CleanUp,
+    Solid,
+    Series,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -95,6 +97,8 @@ impl Do {
         Self::AutoPick,
         Self::Report,
         Self::CleanUp,
+        Self::Solid,
+        Self::Series,
         Self::Guide,
     ];
 
@@ -129,6 +133,8 @@ impl Do {
             Self::AutoPick => "Auto-Pick Multiplets",
             Self::Report => "Experimental Text",
             Self::CleanUp => "Clean Up Structure",
+            Self::Solid => "3D View...",
+            Self::Series => "Series & Kinetics...",
             Self::Guide => "Guide Book",
         }
     }
@@ -201,7 +207,7 @@ impl BondSmith {
         match what {
             Do::Save | Do::SaveAs | Do::Supporting => self.something(),
             Do::ExportFigure => on_screen && !self.lcms,
-            Do::ExportStructure | Do::CleanUp => self.has_structure(),
+            Do::ExportStructure | Do::CleanUp | Do::Solid => self.has_structure(),
             Do::Undo => self.can_undo(),
             Do::Redo => self.can_redo(),
             Do::Back => on_screen && !self.lcms && self.has_earlier(),
@@ -271,6 +277,8 @@ impl BondSmith {
                     self.sketch.look = None;
                 }
             }
+            Do::Solid => self.open_solid(),
+            Do::Series => self.open_series(),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }
@@ -452,7 +460,11 @@ impl BondSmith {
                 });
                 if roomy {
                     if matches!(self.mode, Mode::Draw | Mode::Assign) {
-                        not_yet(ui, "3D", Look::chrome());
+                        let can = self.can(Do::Solid);
+                        let r = ui.add_enabled_ui(can, |ui| button(ui, "3D", Look::chrome())).inner;
+                        if r.on_hover_text("The molecule in three dimensions").clicked() {
+                            self.run_command(Do::Solid, &ctx);
+                        }
                     }
                     if button(ui, "Examples", Look { size: 11.0, ..Look::chrome() }).clicked() {
                         self.run_command(Do::Examples, &ctx);

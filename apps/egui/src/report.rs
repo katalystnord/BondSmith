@@ -229,7 +229,7 @@ impl BondSmith {
                     })
                 }
             };
-            let result = result.and_then(|(mut files, size, mut notes)| {
+            let result = result.map(|(mut files, size, mut notes)| {
                 if make == Make::Pdf
                     && let Some(to) = latex
                 {
@@ -238,7 +238,7 @@ impl BondSmith {
                         Err(why) => notes.push(why),
                     }
                 }
-                Ok((files, size, notes))
+                (files, size, notes)
             });
             Box::new(move |app: &mut Self| {
                 let Some(r) = &mut app.report else { return };

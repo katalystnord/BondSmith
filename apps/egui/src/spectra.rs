@@ -118,8 +118,8 @@ impl BondSmith {
             {
                 (self.show_tree, self.show_inspector) = (only, only);
             }
-            if ui.available_width() > 190.0 {
-                not_yet(ui, "Series & Kinetics...", Look::option());
+            if ui.available_width() > 190.0 && button(ui, "Series & Kinetics...", Look::option()).clicked() {
+                self.run_command(Do::Series, &ctx);
             }
             if ui.available_width() > 100.0 {
                 not_yet(ui, "Batch NMR...", Look::option());

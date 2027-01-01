@@ -20,7 +20,7 @@ use crate::app::BondSmith;
 use crate::app::Mode;
 use crate::icons::{self, Icon};
 use crate::select::CopyKind;
-use crate::shell::{Do, not_yet};
+use crate::shell::Do;
 use crate::theme::{self, Extra, Face, Look, button, button_with, fact, rule, small, title, wide};
 
 /// Name of the typeface of atom labels. The engine measures them in the same one.
@@ -1054,10 +1054,12 @@ impl BondSmith {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(ui.available_width() - 10.0);
             let q = self.engine.properties.clone();
-            let label = self.compounds.iter().find(|c| c.active).map_or("", |c| c.label.as_str());
+            let label = self.compounds.iter().find(|c| c.active).map_or_else(String::new, |c| c.label.clone());
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    not_yet(ui, "3D View", Look::link());
+                    if ui.add_enabled_ui(self.has_structure(), |ui| button(ui, "3D View", Look::link())).inner.clicked() {
+                        self.run_command(Do::Solid, &ui.ctx().clone());
+                    }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let text = format!("Properties \u{b7} {label}").to_uppercase();
                         ui.add(egui::Label::new(Face::Bold.text(text, 11.0, theme::ink2())).truncate());

@@ -34,7 +34,7 @@ impl Sheet<'_> {
             let bar = |ui: &mut Ui, inside: &mut dyn FnMut(&mut Ui)| {
                 let frame = egui::Frame::new().fill(theme::chrome()).inner_margin(Margin::symmetric(18, 11));
                 frame.corner_radius(8).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    ui.set_width(wide - 36.0);
                     inside(ui);
                 });
             };
@@ -66,7 +66,7 @@ impl Sheet<'_> {
             let scroll = scroll.min_scrolled_height((all.y - 190.0).max(160.0));
             scroll.auto_shrink([false, true]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    ui.set_width(wide - 36.0);
                     ui.spacing_mut().item_spacing.y = 6.0;
                     body(app, ui);
                 });

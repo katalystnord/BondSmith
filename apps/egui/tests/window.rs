@@ -1290,3 +1290,134 @@ fn supporting_information_is_checked_and_written() {
     assert!(folder.0.join("si-updated.docx").exists(), "{text}");
     assert!(std::fs::read(&word).unwrap() == before, "the original stays as it is");
 }
+
+#[test]
+fn a_molecule_is_shown_turned_and_measured_in_3d() {
+    use bondsmith_egui::view3d::Turn;
+    let mut h = window();
+    push(&mut h, "Draw");
+    h.state_mut().sketch.typed = "CCO".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    push(&mut h, "3D");
+    let solid = |h: &Window| h.state().solid.as_ref().unwrap().turn;
+    let before: Turn = solid(&h);
+    let stage = h.get_by_label("Molecule in 3D").rect();
+    let corner = stage.min + vec2(12.0, 12.0);
+    drag(&mut h, corner, corner + vec2(60.0, 20.0));
+    assert!(solid(&h) != before, "turned");
+
+    // The atom in front, and a carbon bound to it if it is a hydrogen: about 1.1 angstroms.
+    let s = h.state().solid.as_ref().unwrap();
+    assert_eq!(s.shapes[0].atoms.len(), 9);
+    let (i, spot, _) = s.spots[0];
+    h.hover_at(spot);
+    click(&mut h, spot);
+    assert_eq!(h.state().solid.as_ref().unwrap().picked, [i]);
+    let s = h.state_mut().solid.as_mut().unwrap();
+    s.picked.clear();
+    s.pick(0);
+    s.pick(1);
+    let m = s.measured.clone().unwrap();
+    assert!((m.value - 1.53).abs() < 0.06, "C to C: {}", m.value);
+    s.pick(2);
+    let m = s.measured.clone().unwrap();
+    assert!((m.value - 109.5).abs() < 5.0, "C-C-O: {}", m.value);
+
+    h.state_mut().find_conformers();
+    h.state_mut().finish();
+    h.run_steps(3);
+    let s = h.state().solid.as_ref().unwrap();
+    let found = s.found.as_ref().unwrap();
+    let sum: f64 = found.conformers.iter().map(|c| c.boltzmann_weight).sum();
+    assert!((sum - 1.0).abs() < 1e-6 && !found.noe_distances.is_empty());
+    assert_eq!(s.shapes[0].xyz("ethanol").lines().count(), 11);
+    assert_eq!(h.state().error, None);
+}
+
+/// A Bruker folder with a processed 1D spectrum: singlets of these areas, and when it was measured.
+fn write_1d(dir: &Path, signals: &[(f64, f64)], date: u64) {
+    let (n, sw, top) = (4096_usize, 10.0, 10.0);
+    std::fs::create_dir_all(dir.join("pdata/1")).unwrap();
+    std::fs::write(
+        dir.join("acqus"),
+        format!(
+            "##TITLE= t\n##$TD= {}\n##$DTYPA= 0\n##$BYTORDA= 0\n##$NC= 0\n##$SW= {sw}\n##$SW_h= 5000.0\n\
+             ##$SFO1= 500.0025\n##$BF1= 500.0\n##$O1= 2500.0\n##$NUC1= <1H>\n##$PULPROG= <zg30>\n\
+             ##$SOLVENT= <CDCl3>\n##$DATE= {date}\n##END=\n",
+            2 * n
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pdata/1/procs"),
+        format!(
+            "##TITLE= t\n##$SI= {n}\n##$SF= 500.0\n##$OFFSET= {top}\n##$SW_p= 5000.0\n##$NC_proc= 0\n\
+             ##$DTYPP= 0\n##$BYTORDP= 0\n##END=\n"
+        ),
+    )
+    .unwrap();
+    let half = 0.01;
+    let value = |i: usize| {
+        let ppm = top - sw * i as f64 / n as f64;
+        let line = |&(at, area): &(f64, f64)| area * half / ((ppm - at).powi(2) + half * half);
+        (signals.iter().map(line).sum::<f64>() * 1e4) as i32
+    };
+    let bytes: Vec<u8> = (0..n).flat_map(|i| value(i).to_le_bytes()).collect();
+    std::fs::write(dir.join("pdata/1/1r"), bytes).unwrap();
+}
+
+#[test]
+fn a_reaction_is_followed_through_its_spectra() {
+    use bondsmith_egui::series::{Kind, Signal, Unit};
+    let folder = Folder::new("series");
+    let root = folder.0.join("reaction");
+    // First order with k = 0.001 /s; the reactant has 3 hydrogens, the product 1.
+    for i in 0..6_u64 {
+        let left = (-0.001 * 300.0 * i as f64).exp();
+        write_1d(
+            &root.join(format!("{}", i + 1)),
+            &[(7.2, 3.0 * left), (4.0, 1.0 - left)],
+            1_700_000_000 + 300 * i,
+        );
+    }
+    let mut h = window();
+    h.state_mut().open_path(&root);
+    h.run_steps(3);
+    if h.state().choice.is_some() {
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+    }
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().spectra.len(), 6, "{:?}", h.state().error);
+    push(&mut h, "Series & Kinetics...");
+    push(&mut h, "From Files");
+
+    // Marked with the mouse, over the signals.
+    let plot = h.get_by_label("Spectra of the series").rect();
+    let x = |ppm: f64| plot.left() + 8.0 + ((10.0 - ppm) / 10.0) as f32 * (plot.width() - 16.0);
+    for ppm in [7.2, 4.0] {
+        let y = plot.center().y;
+        drag(&mut h, pos2(x(ppm + 0.5), y), pos2(x(ppm - 0.5), y));
+    }
+    let s = h.state_mut().series.as_mut().unwrap();
+    assert!((s.signals[1].unwrap().high - 4.5).abs() < 0.05, "{:?}", s.signals);
+    s.signals[0].as_mut().unwrap().count = 3;
+    s.refit();
+    assert!((s.points[5].0 - 25.0).abs() < 1e-6, "minutes, from the files");
+    let (text, fit) = s.outcome().unwrap().unwrap();
+    // The ends of the marked parts cut off a little of each line.
+    let k: f64 = text.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!((k - 0.001).abs() < 1e-5 && text.contains("half-life 11.") && fit > 0.999, "{text} {fit}");
+    assert_eq!(s.table().lines().count(), 8);
+
+    // The same signal as an echo train: it falls with T2 = 1000 s.
+    (s.kind, s.unit) = (Kind::T2, Unit::Minutes);
+    s.signals[0] = Some(Signal { high: 7.7, low: 6.7, count: 1 });
+    s.refit();
+    let (text, fit) = s.outcome().unwrap().unwrap();
+    assert!(text.contains("16.") && fit > 0.999, "{text} {fit}");
+    h.run_steps(2);
+    assert_eq!(h.state().error, None);
+}
