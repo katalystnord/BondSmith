@@ -1,30 +1,29 @@
-//! The list of spectra, and the panel with processing, tables and results.
+//! The parts of the inspector for spectra: processing, tables and results.
 
 use bondsmith_engine::backend::{EditMultipletSpec, UpdateRecipeRequest};
 use bondsmith_engine::v05_dto::{
     Apodization2DDto, Pick2DPeaksRequestDto, Process2DSpectrumRequestDto, QnmrRequestDto,
 };
-use bondsmith_engine::v05_engine::{
-    nmr_clear_2d_peaks_impl, nmr_compute_qnmr_impl, nmr_pick_2d_peaks_impl,
-};
-use egui::{DragValue, Grid, ScrollArea, Slider, Ui};
+use bondsmith_engine::v05_engine::{nmr_clear_2d_peaks_impl, nmr_compute_qnmr_impl, nmr_pick_2d_peaks_impl};
+use egui::{DragValue, Grid, Slider, Ui};
 use nmr_dsp::pipeline2d::Apodization2D;
 use nmr_dsp::qnmr::{QnmrAnalyteInput, QnmrMode, QnmrResult, QnmrSignal};
 
-use crate::app::{BondSmith, Together, Tool, spectrum_name};
-use crate::scale::nucleus;
-use crate::theme::{heading, main_button, small};
+use crate::app::{BondSmith, Tool};
+use crate::theme::{self, Look, button, heading, segmented, small, wide};
 use crate::view1d;
 
+/// A part of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Process,
     Peaks,
     Multiplets,
     Report,
-    Assign,
     Analyze,
 }
+
+const REPORTS: [(&str, &str); 3] = [("acs", "ACS"), ("nature", "Nature"), ("rsc", "RSC")];
 
 /// What has been typed into the panel but is not part of the study.
 #[derive(Debug)]
@@ -84,143 +83,34 @@ impl Default for Qnmr {
     }
 }
 
+impl Forms {
+    /// The number of protons, if one was typed.
+    #[must_use]
+    pub fn protons(&self) -> Option<f64> {
+        self.protons.trim().parse::<f64>().ok().filter(|v| *v > 0.0)
+    }
+}
+
 impl BondSmith {
-    pub(crate) fn list(&mut self, ui: &mut Ui) {
-        if !self.drawing && self.has_structure() {
-            egui::Panel::bottom("picture").default_size(210.0).size_range(120.0..=500.0).resizable(true)
-                .show(ui, |ui| self.picture(ui));
-        }
-        ui.add_space(4.0);
-        let formula = &self.engine.properties.formula;
-        let text = if self.has_structure() { format!("Structure   {formula}") } else { "Structure".into() };
-        let r = ui.add(egui::Button::selectable(self.drawing, text).truncate());
-        if r.on_hover_text("Draw the compound").clicked() {
-            self.draw();
-        }
-        let ones = self.spectra.iter().filter(|s| s.dimension == "1d").count();
-        if ones > 1 && !self.two && !self.lcms && !self.drawing {
-            ui.label(small("Tick spectra to show them together."));
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.together, Together::Overlay, "Overlaid");
-                ui.radio_value(&mut self.together, Together::Stacked, "Stacked");
-            });
-            ui.separator();
-        }
-        let (mut show, mut remove) = (None, None);
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for s in &self.spectra {
-                let on = !self.drawing && self.current.as_ref() == Some(&s.id);
-                let kind = match (&s.experiment, s.dimension.as_str()) {
-                    (Some(e), "2d") => e.clone(),
-                    _ => nucleus(&s.nucleus),
-                };
-                ui.horizontal(|ui| {
-                    if ones > 1 && !self.two && !self.lcms && !self.drawing && s.dimension == "1d" {
-                        let mut ticked = on || self.shown.contains(&s.id);
-                        if ui.add_enabled(!on, egui::Checkbox::without_text(&mut ticked)).changed() {
-                            if ticked {
-                                self.shown.insert(s.id.clone());
-                            } else {
-                                self.shown.remove(&s.id);
-                            }
-                        }
-                    }
-                    let text = format!("{kind}   {}", spectrum_name(s));
-                    let r = ui.add(egui::Button::selectable(on, text).truncate());
-                    let more = [
-                        s.folder_name.clone(),
-                        (s.spectrometer_mhz > 0.0).then(|| format!("{:.1} MHz", s.spectrometer_mhz)),
-                        s.solvent.clone(),
-                        s.pulprog.clone(),
-                    ];
-                    let more: Vec<String> = more.into_iter().flatten().collect();
-                    let r = r.on_hover_text(more.join("\n"));
-                    if r.clicked() && !on {
-                        show = Some(s.id.clone());
-                    }
-                    r.context_menu(|ui| {
-                        if ui.button("Remove from Study").clicked() {
-                            remove = Some(s.id.clone());
-                        }
-                    });
-                });
-            }
-        });
-        if let Some(id) = show {
-            self.select(&id);
-        }
-        if let Some(id) = remove {
-            self.remove(&id);
-        }
-    }
-
-    pub(crate) fn panel(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        let tabs: &[(Tab, &str)] = if self.two {
-            &[(Tab::Process, "Process"), (Tab::Peaks, "Peaks")]
-        } else {
-            &[
-                (Tab::Process, "Process"),
-                (Tab::Peaks, "Peaks"),
-                (Tab::Multiplets, "Multiplets"),
-                (Tab::Report, "Report"),
-                (Tab::Assign, "Assign"),
-                (Tab::Analyze, "Analyze"),
-            ]
-        };
-        if !tabs.iter().any(|t| t.0 == self.tab) {
-            self.tab = Tab::Process;
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (tab, name) in tabs {
-                ui.selectable_value(&mut self.tab, *tab, *name);
-            }
-        });
-        ui.separator();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match (self.tab, self.two) {
-            (Tab::Process, true) => self.process2(ui),
-            (_, true) => self.peaks2(ui),
-            (Tab::Process, _) => self.process1(ui),
-            (Tab::Peaks, _) => self.peaks1(ui),
-            (Tab::Multiplets, _) => self.multiplets1(ui),
-            (Tab::Report, _) => self.report(ui),
-            (Tab::Assign, _) => self.assignments(ui),
-            (Tab::Analyze, _) => self.analyze(ui),
-        });
-    }
-
     // ---- 1D -----------------------------------------------------------------------------------
 
-    fn process1(&mut self, ui: &mut Ui) {
+    pub(crate) fn process1(&mut self, ui: &mut Ui) {
         let Some(o) = self.one.clone() else { return };
-        ui.label(small(format!(
-            "{} at {:.1} MHz in {}, {}, {} points",
-            nucleus(&o.nucleus), o.spectrometer_mhz, o.solvent, o.pulprog, o.num_points
-        )));
-        if o.topspin_available {
-            let mut topspin = o.topspin_shown;
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut topspin, false, "Processed here");
-                ui.radio_value(&mut topspin, true, "As in TopSpin");
-            });
-            if topspin != o.topspin_shown {
-                self.reprocess(UpdateRecipeRequest { use_topspin: Some(topspin), ..Default::default() });
-                return;
-            }
-        }
         ui.add_enabled_ui(!o.topspin_shown, |ui| {
+            heading(ui, "Window Function");
+            self.window1(ui, &o);
+
             heading(ui, "Phase");
             let (mut p0, mut p1, pivot) = view1d::phase_now(self);
             let mut settle = false;
             Grid::new("phase").num_columns(2).show(ui, |ui| {
-                for (name, v) in [("Zero order", &mut p0), ("First order", &mut p1)] {
+                for (name, v) in [("PH0", &mut p0), ("PH1", &mut p1)] {
                     ui.label(name);
                     let r = ui.add(DragValue::new(v).speed(0.3).fixed_decimals(1).suffix("\u{b0}"));
                     settle |= r.drag_stopped() || r.lost_focus();
                     ui.end_row();
                 }
-                ui.label("Pivot");
+                ui.label("PH1 Pivot");
                 let mut at = pivot;
                 let r = ui.add(DragValue::new(&mut at).speed(0.0).fixed_decimals(3).suffix(" ppm"));
                 if r.changed() && !r.dragged() {
@@ -235,19 +125,17 @@ impl BondSmith {
             if settle && let Some(phase) = self.hand.phase {
                 view1d::set_phase(self, phase);
             }
-            if ui.button("Phase automatically").clicked() {
+            if button(ui, "Auto-Phase", Look::PLAIN).clicked() {
                 self.act(bondsmith_engine::EngineCore::run_auto_phase);
             }
 
-            heading(ui, "Baseline");
+            heading(ui, "Baseline Mode");
             let by_hand = !o.manual_baseline_knots_ppm.is_empty();
             let mut kind = if by_hand { 2 } else { usize::from(o.arpls_enabled) };
             let before = kind;
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut kind, 0, "None");
-                ui.radio_value(&mut kind, 1, "Automatic");
-                ui.radio_value(&mut kind, 2, "By points");
-            });
+            if let Some(k) = segmented(ui, kind, &[(0, "None"), (1, "Auto"), (2, "Spline Knots")], false) {
+                kind = k;
+            }
             if kind == 2 && before != 2 {
                 self.take(Tool::Baseline);
             } else if kind != before {
@@ -262,15 +150,15 @@ impl BondSmith {
                 let mut stiff = o.arpls_log10_lambda;
                 let r = ui.add(Slider::new(&mut stiff, 3.0..=12.0).text("stiffness"));
                 if r.drag_stopped() || r.changed() && !r.dragged() {
-                    self.reprocess(UpdateRecipeRequest { arpls_log10_lambda: Some(stiff), ..Default::default() });
+                    self.reprocess(UpdateRecipeRequest {
+                        arpls_log10_lambda: Some(stiff),
+                        ..Default::default()
+                    });
                 } else if r.dragged() {
                     // Shown while moving, and applied at the end.
                     ui.data_mut(|d| d.insert_temp(r.id, stiff));
                 }
             }
-
-            heading(ui, "Window function");
-            self.window1(ui, &o);
         });
         heading(ui, "Reference");
         let mut shift = o.manual_shift_delta_ppm;
@@ -278,9 +166,12 @@ impl BondSmith {
             ui.label("Moved by");
             let r = ui.add(DragValue::new(&mut shift).speed(0.0).fixed_decimals(4).suffix(" ppm"));
             if r.changed() && !r.dragged() {
-                self.reprocess(UpdateRecipeRequest { manual_shift_delta_ppm: Some(shift), ..Default::default() });
+                self.reprocess(UpdateRecipeRequest {
+                    manual_shift_delta_ppm: Some(shift),
+                    ..Default::default()
+                });
             }
-            if ui.button("Click a peak...").clicked() {
+            if button(ui, "Click a peak...", Look::PLAIN).clicked() {
                 self.take(Tool::Reference);
             }
         });
@@ -288,7 +179,8 @@ impl BondSmith {
             ui.label(small(format!("First set by the solvent, {} at {ppm:.2} ppm.", o.solvent)));
         }
         ui.add_space(10.0);
-        let again = ui.button("Start over").on_hover_text("Process again from the FID, without your changes");
+        let again = wide(ui, "Start Over from the FID", Look::PLAIN)
+            .on_hover_text("Process again from the FID, without your changes");
         if again.clicked() {
             self.reprocess(UpdateRecipeRequest { restart: true, ..Default::default() });
         }
@@ -306,13 +198,11 @@ impl BondSmith {
         let mut request = UpdateRecipeRequest::default();
         let now = o.window_fn.to_ascii_uppercase();
         let name = KINDS.iter().find(|k| k.0 == now).map_or("Other", |k| k.1);
-        egui::ComboBox::from_id_salt("window").selected_text(name).show_ui(ui, |ui| {
-            for (id, name) in KINDS {
-                if ui.selectable_label(now == id, name).clicked() && now != id {
-                    request.window_fn = Some(id.into());
-                }
-            }
-        });
+        let known = KINDS.iter().find(|k| k.0 == now).map_or("", |k| k.0);
+        if let Some(id) = segmented(ui, known, &KINDS.map(|k| (k.0, k.0)), true) {
+            request.window_fn = Some(id.into());
+        }
+        ui.label(small(name));
         // Typed or moved, and then let go of.
         let number = |ui: &mut Ui, name: &str, value: f64, speed: f64| -> Option<f64> {
             ui.horizontal(|ui| {
@@ -332,7 +222,7 @@ impl BondSmith {
             .inner
         };
         if matches!(now.as_str(), "EM" | "GM" | "TRAF") {
-            request.lb_hz = number(ui, "Line broadening (Hz)", o.lb_hz, 0.02);
+            request.lb_hz = number(ui, "LB (Hz)", o.lb_hz, 0.02);
         }
         if let Some(gb) = o.window_gb {
             request.gb = number(ui, "Gaussian maximum (0 to 1)", gb, 0.01);
@@ -343,23 +233,20 @@ impl BondSmith {
         if request.lb_hz.is_some() || request.gb.is_some() || request.ssb.is_some() {
             request.window_fn = Some(now);
         }
-        ui.horizontal(|ui| {
-            ui.label("Zero filling");
-            for n in [1_u32, 2, 4, 8] {
-                if ui.selectable_label(o.zf_factor == n, format!("{n}\u{d7}")).clicked() {
-                    request.zf_factor = Some(n);
-                }
-            }
-        });
+        heading(ui, "Zero-Fill");
+        request.zf_factor = segmented(ui, o.zf_factor, &[(1, "1x"), (2, "2x"), (4, "4x"), (8, "8x")], true);
+        if ![1, 2, 4, 8].contains(&o.zf_factor) {
+            ui.label(small(format!("Now {}x", o.zf_factor)));
+        }
         let asked = request.window_fn.is_some() || request.zf_factor.is_some();
         if asked {
             self.reprocess(request);
         }
         ui.horizontal(|ui| {
-            ui.label("Linear prediction");
+            ui.label("Linear Prediction (LP)");
             let on = o.lp_forward_points > 0;
             let mut want = on;
-            if ui.checkbox(&mut want, "extend the FID").changed() {
+            if theme::check(ui, &mut want, "extend the FID").changed() {
                 let points = if want { 4096 } else { 0 };
                 let mode = if want { "forward" } else { "none" };
                 self.act(|e| e.set_linear_prediction(mode, 32, points, 0));
@@ -367,9 +254,9 @@ impl BondSmith {
         });
     }
 
-    fn peaks1(&mut self, ui: &mut Ui) {
+    pub(crate) fn peaks1(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if main_button(ui, "Pick peaks on screen").clicked() {
+            if button(ui, "Pick Peaks on Screen", Look::PLAIN).clicked() {
                 let span = self.view1.span;
                 if let Some(p) = self.engine.bruker.as_ref().map(|b| &b.processed) {
                     let (from, to) = p.frame_range(span.left, span.right, 1);
@@ -380,7 +267,7 @@ impl BondSmith {
                 }
             }
             let some = !self.peaks.is_empty();
-            if ui.add_enabled(some, egui::Button::new("Remove all")).clicked() {
+            if ui.add_enabled_ui(some, |ui| button(ui, "Remove All", Look::PLAIN)).inner.clicked() {
                 let before = self.engine.undo_stack.len();
                 for p in self.peaks.clone() {
                     self.act(|e| e.delete_manual_peak(&p.id));
@@ -390,7 +277,7 @@ impl BondSmith {
             }
         });
         if self.peaks.is_empty() {
-            ui.label("No peaks yet. Use the button, or the Peaks tool in the spectrum.");
+            ui.label(small("No peaks yet. Use the button, or Manual Peak below the spectrum."));
             return;
         }
         let mhz = self.one.as_ref().map_or(0.0, |o| o.spectrometer_mhz);
@@ -421,17 +308,17 @@ impl BondSmith {
         }
     }
 
-    fn multiplets1(&mut self, ui: &mut Ui) {
+    pub(crate) fn multiplets1(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label("Protons in all");
-            ui.add(egui::TextEdit::singleline(&mut self.forms.protons).desired_width(40.0).hint_text("?"));
-            if main_button(ui, "Analyze whole spectrum").clicked() {
-                let total = self.forms.protons.trim().parse::<f64>().ok().filter(|v| *v > 0.0);
-                self.analyze_all(total);
+            let field =
+                egui::TextEdit::singleline(&mut self.forms.protons).desired_width(40.0).hint_text("# H");
+            ui.add(field).on_hover_text("Hydrogens in all, if known. The integrals then add up to it.");
+            if wide(ui, "Auto-Pick Multiplets", Look::MAIN).clicked() {
+                self.analyze_all(self.forms.protons());
             }
         });
         if self.multiplets.is_empty() {
-            ui.label("None yet. Use the button, or drag across a signal with the Multiplets or Integrals tool.");
+            ui.label(small("None yet. Use the button, or drag across a signal with Multiplet or Integrate."));
             return;
         }
         self.integral_scale(ui);
@@ -445,7 +332,7 @@ impl BondSmith {
             ui.end_row();
             for m in &self.multiplets {
                 let mut on = self.forms.marked.contains(&m.id);
-                if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                if theme::check(ui, &mut on, "").changed() {
                     self.forms.marked.retain(|id| *id != m.id);
                     if on {
                         self.forms.marked.push(m.id.clone());
@@ -530,7 +417,8 @@ impl BondSmith {
         heading(ui, &format!("Multiplet {}", m.label.as_deref().unwrap_or("")));
         ui.label(&m.text);
         let list: Vec<String> = m.j_hz.iter().map(|j| format!("{j:.1}")).collect();
-        let fresh = (m.id.clone(), m.label.clone().unwrap_or_default(), m.multiplicity.clone(), list.join(", "));
+        let fresh =
+            (m.id.clone(), m.label.clone().unwrap_or_default(), m.multiplicity.clone(), list.join(", "));
         let mut now = self.forms.editing.take().filter(|e| e.0 == m.id).unwrap_or_else(|| fresh.clone());
         let mut apply = false;
         Grid::new("one").num_columns(2).show(ui, |ui| {
@@ -544,7 +432,12 @@ impl BondSmith {
         let changed = now != fresh;
         apply |= ui.add_enabled(changed, egui::Button::new("Apply")).clicked();
         if apply && changed {
-            let j: Result<Vec<f64>, _> = now.3.split([',', ';', ' ']).filter(|t| !t.trim().is_empty()).map(|t| t.trim().parse()).collect();
+            let j: Result<Vec<f64>, _> = now
+                .3
+                .split([',', ';', ' '])
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| t.trim().parse())
+                .collect();
             if let Ok(j) = j {
                 let spec = EditMultipletSpec {
                     id: m.id.clone(),
@@ -579,19 +472,28 @@ impl BondSmith {
         }
     }
 
-    fn report(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for (id, name) in [("acs", "ACS"), ("rsc", "RSC"), ("nature", "Nature")] {
-                ui.radio_value(&mut self.forms.style, id, name);
-            }
-        });
+    pub(crate) fn report(&mut self, ui: &mut Ui) {
+        if let Some(id) = segmented(ui, self.forms.style, &REPORTS, false) {
+            self.forms.style = id;
+        }
         match self.engine.draft_experimental(self.forms.style) {
             Ok(text) => {
-                if main_button(ui, "Copy").clicked() {
-                    ui.ctx().copy_text(text.clone());
-                    self.message = "Copied".into();
-                }
-                ui.add(egui::Label::new(text).wrap().selectable(true));
+                ui.horizontal_wrapped(|ui| {
+                    if button(ui, "Copy Experimental", Look::MAIN).clicked() {
+                        self.copy_report(ui.ctx());
+                    }
+                    if button(ui, "Export Spectrum...", Look::PLAIN)
+                        .on_hover_text("As on screen, as SVG or PDF")
+                        .clicked()
+                    {
+                        self.ask_figure(ui.ctx());
+                    }
+                });
+                let f =
+                    egui::Frame::new().fill(egui::Color32::WHITE).stroke(egui::Stroke::new(1.0, theme::LINE));
+                f.corner_radius(7).inner_margin(8.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(text).wrap().selectable(true));
+                });
                 if self.multiplets.is_empty() {
                     ui.label(small("Found automatically. Analyze the multiplets to check and correct them."));
                 }
@@ -602,20 +504,41 @@ impl BondSmith {
         }
     }
 
-    fn analyze(&mut self, ui: &mut Ui) {
-        heading(ui, "Solvents and impurities");
+    pub(crate) fn copy_report(&mut self, ctx: &egui::Context) {
+        match self.engine.draft_experimental(self.forms.style) {
+            Ok(text) => {
+                ctx.copy_text(text);
+                self.message = "Copied the experimental text".into();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Whose way of writing the experimental text has.
+    pub(crate) fn report_style(&mut self, ui: &mut Ui) {
+        let now = REPORTS.iter().find(|r| r.0 == self.forms.style).map_or("ACS", |r| r.1);
+        egui::ComboBox::from_id_salt("report-style").width(64.0).selected_text(now).show_ui(ui, |ui| {
+            for (id, name) in REPORTS {
+                ui.selectable_value(&mut self.forms.style, id, name);
+            }
+        });
+    }
+
+    pub(crate) fn analyze(&mut self, ui: &mut Ui) {
+        heading(ui, "Trace Impurities (Fulmer)");
         ui.horizontal(|ui| {
-            if ui.button("Look for known ones").clicked() {
+            if button(ui, "Look for known ones", Look::PLAIN).clicked() {
                 let found = self.act(|e| e.detect_active_fulmer_impurities(None));
                 self.impurities = found.unwrap_or_default();
                 self.message = format!("{} found", self.impurities.len());
             }
-            if !self.impurities.is_empty() && ui.button("Clear").clicked() {
+            if !self.impurities.is_empty() && button(ui, "Clear", Look::PLAIN).clicked() {
                 self.impurities.clear();
             }
         });
         for m in self.impurities.clone() {
-            let text = format!("{} ({} of {} signals)", m.compound, m.matched_signal_count, m.expected_signal_count);
+            let text =
+                format!("{} ({} of {} signals)", m.compound, m.matched_signal_count, m.expected_signal_count);
             if ui.link(text).clicked()
                 && let Some(k) = m.matched_peaks.first()
             {
@@ -623,10 +546,10 @@ impl BondSmith {
             }
         }
 
-        heading(ui, "Line fitting");
+        heading(ui, "Line-Shape Deconvolution");
         match &self.fit {
             None => {
-                if ui.button("Drag across peaks...").clicked() {
+                if button(ui, "Drag across peaks...", Look::PLAIN).clicked() {
                     self.take(Tool::Fit);
                 }
             }
@@ -645,15 +568,15 @@ impl BondSmith {
                         ui.end_row();
                     }
                 });
-                if ui.button("Clear fit").clicked() {
+                if button(ui, "Clear Fit", Look::PLAIN).clicked() {
                     self.fit = None;
                 }
             }
         }
 
-        heading(ui, "Purity by internal standard");
+        heading(ui, "qNMR Purity");
         if self.multiplets.len() < 2 {
-            ui.label("Integrate one signal of your compound and one of the standard first.");
+            ui.label(small("Integrate one signal of your compound and one of the standard first."));
             return;
         }
         ui.label(small("The standard is set for maleic acid. Change it if yours is another."));
@@ -663,11 +586,14 @@ impl BondSmith {
             let text = |m: &bondsmith_engine::backend::MultipletDto| {
                 format!("{} {:.2} ppm", m.label.as_deref().unwrap_or("?"), m.ppm_center)
             };
-            egui::ComboBox::from_id_salt(id).selected_text(now.map_or("Choose...".into(), text)).show_ui(ui, |ui| {
-                for m in &self.multiplets {
-                    ui.selectable_value(which, Some(m.id.clone()), text(m));
-                }
-            });
+            egui::ComboBox::from_id_salt(id)
+                .width(76.0)
+                .selected_text(now.map_or("Choose...".into(), text))
+                .show_ui(ui, |ui| {
+                    for m in &self.multiplets {
+                        ui.selectable_value(which, Some(m.id.clone()), text(m));
+                    }
+                });
         };
         Grid::new("qnmr").num_columns(3).show(ui, |ui| {
             ui.label("");
@@ -744,13 +670,9 @@ impl BondSmith {
 
     // ---- 2D -----------------------------------------------------------------------------------
 
-    fn process2(&mut self, ui: &mut Ui) {
+    pub(crate) fn process2(&mut self, ui: &mut Ui) {
         let Some(s) = self.session2() else { return };
         let d = &s.processed;
-        ui.label(small(format!(
-            "{} at {:.1} MHz, {}, {} \u{d7} {} points",
-            s.experiment_type, s.f2_freq_mhz, s.pulprog, d.cols_f2, d.rows_f1
-        )));
         let notes: Vec<&String> = s.warnings.iter().chain(&d.f1_folding_warnings).collect();
         if !notes.is_empty() {
             ui.collapsing(format!("Notes ({})", notes.len()), |ui| {
@@ -764,7 +686,8 @@ impl BondSmith {
         let mut low = self.view2.level / noise;
         Grid::new("contours").num_columns(2).show(ui, |ui| {
             ui.label("Lowest");
-            if ui.add(Slider::new(&mut low, 2.0..=5000.0).logarithmic(true).suffix("\u{d7} noise")).changed() {
+            if ui.add(Slider::new(&mut low, 2.0..=5000.0).logarithmic(true).suffix("\u{d7} noise")).changed()
+            {
                 self.view2.level = low * noise;
             }
             ui.end_row();
@@ -775,13 +698,13 @@ impl BondSmith {
             ui.add(Slider::new(&mut self.view2.levels, 1..=24));
             ui.end_row();
         });
-        ui.checkbox(&mut self.view2.negative, "Negative contours");
+        theme::check(ui, &mut self.view2.negative, "Negative contours");
         heading(ui, "At the edges");
-        ui.checkbox(&mut self.forms.projections_1d, "1D spectra of this study, when there are any");
+        theme::check(ui, &mut self.forms.projections_1d, "1D spectra of this study, when there are any");
         ui.horizontal(|ui| {
             ui.label("Otherwise");
-            ui.radio_value(&mut self.view2.sum, false, "highest");
-            ui.radio_value(&mut self.view2.sum, true, "sum");
+            theme::choice(ui, &mut self.view2.sum, false, "highest");
+            theme::choice(ui, &mut self.view2.sum, true, "sum");
         });
         if s.raw.is_none() {
             ui.add_space(8.0);
@@ -793,7 +716,7 @@ impl BondSmith {
         let mut go = false;
         heading(ui, "Phase");
         let mut magnitude = r.magnitude_mode;
-        if ui.checkbox(&mut magnitude, "Magnitude (no phase)").changed() {
+        if theme::check(ui, &mut magnitude, "Magnitude (no phase)").changed() {
             (request.magnitude_mode, go) = (Some(magnitude), true);
         }
         ui.add_enabled_ui(!r.magnitude_mode, |ui| {
@@ -825,12 +748,14 @@ impl BondSmith {
                 go = true;
             }
         });
-        if !r.magnitude_mode && ui.button("Phase automatically").clicked() {
+        if !r.magnitude_mode && button(ui, "Auto-Phase", Look::PLAIN).clicked() {
             self.phase2();
             return;
         }
         heading(ui, "Window functions");
-        for (name, now, slot) in [("F2", r.f2_apod, &mut request.f2_apod), ("F1", r.f1_apod, &mut request.f1_apod)] {
+        for (name, now, slot) in
+            [("F2", r.f2_apod, &mut request.f2_apod), ("F1", r.f1_apod, &mut request.f1_apod)]
+        {
             ui.horizontal(|ui| {
                 ui.label(name);
                 let choices = [
@@ -869,7 +794,7 @@ impl BondSmith {
             });
         }
         let mut lp = r.f1_lp_enabled;
-        if ui.checkbox(&mut lp, "Linear prediction in F1").changed() {
+        if theme::check(ui, &mut lp, "Linear prediction in F1").changed() {
             (request.f1_lp_enabled, go) = (Some(lp), true);
         }
         heading(ui, "Cleaning");
@@ -881,7 +806,7 @@ impl BondSmith {
         ] {
             let mut on = now;
             let fits = text != "Make symmetric" || s.f1_nucleus == s.f2_nucleus;
-            if ui.add_enabled(fits, egui::Checkbox::new(&mut on, text)).changed() {
+            if ui.add_enabled_ui(fits, |ui| theme::check(ui, &mut on, text)).inner.changed() {
                 *slot = Some(on);
                 go = true;
             }
@@ -891,9 +816,12 @@ impl BondSmith {
         }
     }
 
-    fn peaks2(&mut self, ui: &mut Ui) {
+    pub(crate) fn peaks2(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if main_button(ui, "Pick peaks").on_hover_text("Everything above the lowest contour").clicked() {
+            if button(ui, "Pick Peaks", Look::MAIN)
+                .on_hover_text("Everything above the lowest contour")
+                .clicked()
+            {
                 let noise = self.session2().map_or(1.0, |s| s.processed.noise_sigma.max(1e-12));
                 let request = Pick2DPeaksRequestDto {
                     spectrum_id: None,
@@ -905,7 +833,7 @@ impl BondSmith {
                 };
                 self.work2("Picking peaks", move |e| nmr_pick_2d_peaks_impl(&request, &e.v05).map(|_| ()));
             }
-            if ui.button("Remove all").clicked() {
+            if button(ui, "Remove All", Look::PLAIN).clicked() {
                 self.act2(|e| nmr_clear_2d_peaks_impl(&e.v05));
             }
         });

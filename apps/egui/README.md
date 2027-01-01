@@ -1,7 +1,11 @@
-# BondSmith spectra, in Rust and egui
+# BondSmith's window, in Rust and egui
 
-An experiment: BondSmith's spectra and structures in one native program, with no web view and no TypeScript.
-It calls `bondsmith-engine` and `nmr-dsp` directly.
+An experiment: the window of BondSmith's desktop program rebuilt as one native program, with no web
+view and no TypeScript. It calls `bondsmith-engine` and `nmr-dsp` directly. Layout, colors, names,
+icons and keys follow the desktop program (`apps/desktop`) as closely as possible, so that someone
+who knows that one knows this one.
+
+![Home](docs/home.png)
 
 ![A proton spectrum with its multiplets](docs/proton.png)
 
@@ -14,6 +18,9 @@ Rust version of the workspace.
 
 ## What it does
 
+- **Workspaces** as in the desktop program: Home, Draw, Spectra and Assign (Ctrl+1 to 3), with the
+  compounds at the left and the inspector at the right. Several studies can be open, each with
+  several compounds. All commands are in the menus, and can be found by typing (Ctrl+K).
 - **Opens** everything the engine reads: Bruker folders and zips of them, JCAMP-DX, Varian, JEOL,
   NMRPipe and Magritek data, LC-MS runs as mzML, structures as MDL Molfile, SDF, CDX and CDXML,
   and BondSmith studies (`.chemz`).
@@ -22,7 +29,8 @@ Rust version of the workspace.
   line fitting, known impurities, purity by internal standard, text for the experimental part.
 - **2D**: contours, projections from the 1D spectra of the study, phase, window functions, size,
   linear prediction, cleaning, cross peaks.
-- **Structures**: drawn by hand, or from a name or SMILES; formula and masses; export.
+- **Structures**: drawn by hand, or from a name or SMILES; arrows, frames, stamps and captions for
+  schemes; journal styles; formula, masses and properties; export.
 - **Assignment**: pick a signal, click its atoms. Suggestions come from estimated shifts, and are
   a place to start, not a proof.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
@@ -30,9 +38,10 @@ Rust version of the workspace.
   with what was measured.
 - **Several spectra** overlaid or stacked, SVG and PDF figures of what is on screen, undo.
 
-The line below the spectrum says what the mouse does with the tool in hand.
+The line at the bottom says what the mouse does with the tool in hand. The field beside it takes
+processing commands, such as `lb 0.3; efp; apk`.
 
-![The signals of 1,3-diaminopropane assigned to its atoms](docs/assign.png)
+![The signals of 1,3-diaminopropane, with the atoms proposed for them](docs/assign.png)
 
 ![An LC-MS run, made up for this picture, with the isotopes of aspirin](docs/lcms.png)
 
@@ -45,10 +54,13 @@ left out of integrals and suggestions there.
 
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
-- Select several atoms at once, reaction schemes, or several compounds in one study.
+- Select several atoms at once. Wavy, dative and undercut bonds.
+- These parts of the desktop program, which are shown in their places but cannot be used: Open
+  Lookup, the AI copilot, CASE, Supporting Information, the 3D view, series and kinetics, batch
+  processing, and the dark theme. Left out altogether: stoichiometry, chiral HPLC, adductomics,
+  and copying as PDF or for Office.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
-- Assign the cross peaks of 2D spectra, pseudo-2D fitting, or the other parts of the BondSmith
-  desktop program.
+- Assign the cross peaks of 2D spectra, and pseudo-2D fitting.
 
 ## Tests
 

@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use bondsmith_engine::backend::EditPreviewDto;
 use bondsmith_engine::draw_ops::{BondPreset, DrawOp, RingKind};
-use bondsmith_engine::v04_dto::AutoAssignSuggestionDto;
+use bondsmith_engine::scheme_ops::{self, SchemeSelection, ShapeTool};
+use bondsmith_engine::v04_dto::{AutoAssignSuggestionDto, PredictedShiftDto};
 use chem_layout::{DisplayScene, FontRegistry, LayoutOptions, compile_scene_interactive};
+use chem_model::scheme::{ArrowKind, ChemStampKind};
 use chem_model::{AtomId, BondId, SceneGraph};
 use egui::{
     Align2, Color32, CursorIcon, FontFamily, FontId, Key, Painter, PointerButton, Pos2, Rect, Sense, Shape,
@@ -15,7 +17,10 @@ use egui::{
 };
 
 use crate::app::BondSmith;
-use crate::theme::{self, heading, main_button, small};
+use crate::app::Mode;
+use crate::icons::{self, Icon};
+use crate::shell::{Do, not_yet};
+use crate::theme::{self, Extra, Face, Look, button, button_with, fact, rule, small, title, wide};
 
 /// Name of the typeface of atom labels. The engine measures them in the same one.
 pub const LABELS: &str = "labels";
@@ -28,29 +33,68 @@ pub enum Pen {
     Chain,
     Ring(RingKind),
     Atom,
+    /// Text that belongs to no atom.
+    Caption,
+    Arrow(ArrowKind),
+    Shape(ShapeTool),
+    Stamp(ChemStampKind),
     Erase,
 }
 
+/// The tools in the rail: icon, name, the pen that it takes up first.
+const RAIL: [(Icon, &str, Pen); 10] = [
+    (icons::SELECT, "Move", Pen::Move),
+    (icons::BOND, "Bond", Pen::Bond(BondPreset::Single)),
+    (icons::WEDGE, "Wedge", Pen::Bond(BondPreset::SolidWedge)),
+    (icons::RINGS, "Rings", Pen::Ring(RingKind::Benzene)),
+    (icons::CHAIN, "Chain", Pen::Chain),
+    (icons::TEXT, "Text / Atom", Pen::Atom),
+    (icons::ARROW, "Arrows", Pen::Arrow(ArrowKind::Straight)),
+    (icons::BRACKETS, "Brackets & Frames", Pen::Shape(ShapeTool::CalloutBox)),
+    (icons::STAMP, "Stamps", Pen::Stamp(ChemStampKind::PhotoCatCycle)),
+    (icons::ERASER, "Eraser", Pen::Erase),
+];
+
 impl Pen {
-    const FIRST: [(Self, &str); 8] = [
-        (Self::Move, "Move"),
-        (Self::Bond(BondPreset::Single), "Bond"),
+    const BONDS: [(Self, &str); 5] = [
+        (Self::Bond(BondPreset::Single), "Single"),
         (Self::Bond(BondPreset::Double), "Double"),
         (Self::Bond(BondPreset::Triple), "Triple"),
         (Self::Bond(BondPreset::SolidWedge), "Wedge"),
-        (Self::Bond(BondPreset::HashedWedge), "Hashed"),
-        (Self::Chain, "Chain"),
-        (Self::Erase, "Erase"),
+        (Self::Bond(BondPreset::HashedWedge), "Hash"),
     ];
-    const RINGS: [(RingKind, &str); 8] = [
-        (RingKind::Benzene, "Benzene"),
-        (RingKind::Cyclohexane, "Cyclohexane"),
-        (RingKind::Cyclopentane, "Cyclopentane"),
-        (RingKind::Cyclopropane, "Cyclopropane"),
-        (RingKind::Cyclobutane, "Cyclobutane"),
-        (RingKind::Cyclopentadiene, "Cyclopentadiene"),
-        (RingKind::Cycloheptane, "Cycloheptane"),
-        (RingKind::Cyclooctane, "Cyclooctane"),
+    const RINGS: [(Self, &str); 8] = [
+        (Self::Ring(RingKind::Benzene), "Benzene"),
+        (Self::Ring(RingKind::Cyclohexane), "C6"),
+        (Self::Ring(RingKind::Cyclopentane), "C5"),
+        (Self::Ring(RingKind::Cyclobutane), "C4"),
+        (Self::Ring(RingKind::Cyclopropane), "C3"),
+        (Self::Ring(RingKind::Cyclopentadiene), "Cp"),
+        (Self::Ring(RingKind::Cycloheptane), "C7"),
+        (Self::Ring(RingKind::Cyclooctane), "C8"),
+    ];
+    const ARROWS: [(Self, &str); 8] = [
+        (Self::Arrow(ArrowKind::Straight), "Straight"),
+        (Self::Arrow(ArrowKind::BlockWide), "Block"),
+        (Self::Arrow(ArrowKind::Equilibrium), "Equilibrium"),
+        (Self::Arrow(ArrowKind::Resonance), "Resonance"),
+        (Self::Arrow(ArrowKind::Retrosynthetic), "Retro"),
+        (Self::Arrow(ArrowKind::CurvedMechanism), "Curved"),
+        (Self::Arrow(ArrowKind::CurvedFishhook), "Fishhook"),
+        (Self::Arrow(ArrowKind::CurvedByproduct), "Byproduct"),
+    ];
+    const SHAPES: [(Self, &str); 3] = [
+        (Self::Shape(ShapeTool::CalloutBox), "Callout Box"),
+        (Self::Shape(ShapeTool::HeaderBar), "Header Bar"),
+        (Self::Shape(ShapeTool::ArcBracket), "Arc Bracket"),
+    ];
+    const STAMPS: [(Self, &str); 6] = [
+        (Self::Stamp(ChemStampKind::PhotoCatCycle), "[PC]"),
+        (Self::Stamp(ChemStampKind::LightbulbHv), "h\u{3bd}"),
+        (Self::Stamp(ChemStampKind::RadicalDot), "\u{2022}"),
+        (Self::Stamp(ChemStampKind::PlusSign), "+"),
+        (Self::Stamp(ChemStampKind::MinusSign), "\u{2212}"),
+        (Self::Stamp(ChemStampKind::DeltaHeat), "\u{394}"),
     ];
     const ATOMS: [&str; 7] = ["C", "N", "O", "S", "F", "Cl", "Br"];
 
@@ -58,12 +102,46 @@ impl Pen {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Move => "Drag an atom to move it, a bond to move its molecule, or the paper. Wheel: zoom.",
-            Self::Bond(BondPreset::Single) => "Click or drag from an atom to add a bond. Click a bond to change its order. Right-click to remove.",
-            Self::Bond(_) => "Click or drag from an atom to add this bond, or click a bond to make it one. Right-click to remove.",
+            Self::Bond(BondPreset::Single) => {
+                "Click or drag from an atom to add a bond. Click a bond to change its order. Right-click to remove."
+            }
+            Self::Bond(_) => {
+                "Click or drag from an atom to add this bond, or click a bond to make it one. Right-click to remove."
+            }
             Self::Chain => "Drag to draw a chain; the further, the longer.",
             Self::Ring(_) => "Click the paper, an atom or a bond to add the ring. Right-click to remove.",
-            Self::Atom => "Click an atom to change it. Groups such as OMe, CO2Et or NHBoc can be typed in the field.",
-            Self::Erase => "Click an atom or bond to remove it.",
+            Self::Atom => {
+                "Click an atom to change it. Groups such as OMe, CO2Et or NHBoc can be typed in the field."
+            }
+            Self::Caption => {
+                "Click the paper to write the text of the field there. Right-click it to remove it."
+            }
+            Self::Arrow(_) => "Drag to draw the arrow. Right-click it to remove it.",
+            Self::Shape(_) => "Drag from corner to corner. Right-click it to remove it.",
+            Self::Stamp(_) => "Click where it should stand. Right-click it to remove it.",
+            Self::Erase => "Click an atom, bond, arrow or text to remove it.",
+        }
+    }
+
+    /// The pens that are chosen in the bar above the drawing when this one is in hand.
+    fn options(self) -> &'static [(Self, &'static str)] {
+        match self {
+            Self::Bond(_) => &Self::BONDS,
+            Self::Ring(_) => &Self::RINGS,
+            Self::Arrow(_) => &Self::ARROWS,
+            Self::Shape(_) => &Self::SHAPES,
+            Self::Stamp(_) => &Self::STAMPS,
+            _ => &[],
+        }
+    }
+
+    /// Whether the tool of the rail that starts with `first` is the one in hand.
+    fn is_kind_of(self, first: Self) -> bool {
+        let wedge = |p: Self| matches!(p, Self::Bond(BondPreset::SolidWedge | BondPreset::HashedWedge));
+        match (self, first) {
+            (Self::Bond(_), Self::Bond(_)) => wedge(self) == wedge(first),
+            (Self::Caption, Self::Atom) => true,
+            _ => std::mem::discriminant(&self) == std::mem::discriminant(&first),
         }
     }
 }
@@ -73,7 +151,61 @@ impl Pen {
 enum Under {
     Atom(AtomId),
     Bond(BondId),
+    /// Something other than a molecule, by its place in the list of its kind.
+    Arrow(usize),
+    Text(usize),
+    Shape(usize),
+    Stamp(usize),
     Paper,
+}
+
+impl Under {
+    /// The arrow, text, frame or stamp, as the engine wants it.
+    fn thing(self, g: &SceneGraph) -> Option<SchemeSelection> {
+        let mut s = SchemeSelection::default();
+        match self {
+            Self::Arrow(i) => s.arrow_ids.push(g.arrows.get(i)?.id.to_string()),
+            Self::Text(i) => s.text_ids.push(g.text_boxes.get(i)?.id.to_string()),
+            Self::Shape(i) => s.shape_ids.push(g.shapes.get(i)?.id.to_string()),
+            Self::Stamp(i) => s.stamp_ids.push(g.stamps.get(i)?.id.to_string()),
+            _ => return None,
+        }
+        Some(s)
+    }
+
+    /// Where it is, for the mark under the pointer.
+    fn place_of(self, g: &SceneGraph) -> Option<Rect> {
+        thing_rects(g).into_iter().find(|(what, _)| *what == self).map(|(_, r)| r)
+    }
+}
+
+/// Arrows, texts, frames and stamps with the places that they take.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn thing_rects(g: &SceneGraph) -> Vec<(Under, Rect)> {
+    let of = |b: scheme_ops::BBox| {
+        Rect::from_two_pos(pos2(b.min_x as f32, -b.min_y as f32), pos2(b.max_x as f32, -b.max_y as f32))
+    };
+    let mut all = Vec::new();
+    for (i, s) in g.stamps.iter().enumerate() {
+        let side = 16.0 * s.scale as f32;
+        all.push((
+            Under::Stamp(i),
+            Rect::from_center_size(pos2(s.pos.x as f32, -s.pos.y as f32), vec2(side, side)),
+        ));
+    }
+    for (i, t) in g.text_boxes.iter().enumerate() {
+        let size = t.font_size_pt as f32;
+        let wide = t.content.plain_text().chars().count() as f32 * size * 0.55;
+        let at = pos2(t.pos.x as f32, -t.pos.y as f32);
+        all.push((Under::Text(i), Rect::from_center_size(at, vec2(wide.max(size), size * 1.4))));
+    }
+    for (i, a) in g.arrows.iter().enumerate() {
+        all.push((Under::Arrow(i), of(scheme_ops::arrow_bbox(a)).expand(4.0)));
+    }
+    for (i, s) in g.shapes.iter().enumerate() {
+        all.push((Under::Shape(i), of(scheme_ops::shape_bbox(s))));
+    }
+    all
 }
 
 pub struct Sketch {
@@ -83,6 +215,8 @@ pub struct Sketch {
     /// The name or SMILES that is being typed.
     pub typed: String,
     pub numbers: bool,
+    /// Keys change the atom under the mouse.
+    pub hover_keys: bool,
     /// Points on screen for one of the drawing, and what is in the middle.
     pub(crate) look: Option<(f32, Pos2)>,
     drag: Option<(Under, Pos2)>,
@@ -94,6 +228,11 @@ pub struct Sketch {
     /// Where the picture beside the spectrum is.
     pub picture: Option<Paper>,
     pub suggestions: Vec<AutoAssignSuggestionDto>,
+    /// What is typed takes the place of what is drawn.
+    pub replace: bool,
+    /// More about the substance is shown.
+    med_chem: bool,
+    estimated: Option<(SceneGraph, bool, Vec<PredictedShiftDto>)>,
 }
 
 impl Default for Sketch {
@@ -102,7 +241,10 @@ impl Default for Sketch {
             pen: Pen::Bond(BondPreset::Single),
             label: "O".into(),
             typed: String::new(),
-            numbers: true,
+            numbers: false,
+            hover_keys: true,
+            replace: false,
+            med_chem: false,
             look: None,
             drag: None,
             panning: false,
@@ -111,6 +253,7 @@ impl Default for Sketch {
             frame: None,
             picture: None,
             suggestions: Vec::new(),
+            estimated: None,
         }
     }
 }
@@ -124,7 +267,13 @@ impl std::fmt::Debug for Sketch {
 impl Sketch {
     /// As for a structure that was not seen before.
     pub(crate) fn fresh(&mut self) {
-        *self = Self { numbers: self.numbers, ..Self::default() };
+        *self = Self {
+            numbers: self.numbers,
+            hover_keys: self.hover_keys,
+            pen: self.pen,
+            label: std::mem::take(&mut self.label),
+            ..Self::default()
+        };
     }
 }
 
@@ -175,11 +324,19 @@ fn under(g: &SceneGraph, p: Pos2, len: f32) -> Under {
     {
         return Under::Atom(id);
     }
-    let bonds = g.bonds.iter().filter_map(|b| Some((b.id, to_segment(p, place(g, b.begin)?, place(g, b.end)?))));
-    match bonds.min_by(|a, b| a.1.total_cmp(&b.1)) {
-        Some((id, d)) if d < 0.22 * len => Under::Bond(id),
-        _ => Under::Paper,
+    let bonds =
+        g.bonds.iter().filter_map(|b| Some((b.id, to_segment(p, place(g, b.begin)?, place(g, b.end)?))));
+    if let Some((id, d)) = bonds.min_by(|a, b| a.1.total_cmp(&b.1))
+        && d < 0.22 * len
+    {
+        return Under::Bond(id);
     }
+    // A frame is taken by its edge, so that one can work inside it.
+    let hit = |(what, r): &(Under, Rect)| match what {
+        Under::Shape(_) => r.expand(3.0).contains(p) && !r.shrink(4.0).contains(p),
+        _ => r.contains(p),
+    };
+    thing_rects(g).into_iter().find(hit).map_or(Under::Paper, |t| t.0)
 }
 
 /// The atoms that are joined to this one, itself included.
@@ -216,7 +373,14 @@ fn hydrogen_name(g: &SceneGraph, id: AtomId) -> String {
 
 /// What a drag or click from here to there does with this pen. `None`: nothing.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn operation(pen: Pen, label: &str, g: &SceneGraph, from: (Under, Pos2), to: Pos2, len: f32) -> Option<DrawOp> {
+fn operation(
+    pen: Pen,
+    label: &str,
+    g: &SceneGraph,
+    from: (Under, Pos2),
+    to: Pos2,
+    len: f32,
+) -> Option<DrawOp> {
     let (what, start) = from;
     let origin = if let Under::Atom(id) = what { place(g, id).unwrap_or(start) } else { start };
     let by = to - origin;
@@ -238,7 +402,31 @@ fn operation(pen: Pen, label: &str, g: &SceneGraph, from: (Under, Pos2), to: Pos
                 dy: by.y.into(),
             }
         }
-        (Pen::Move, _) => return None,
+        (Pen::Move, Under::Paper) => return None,
+        (Pen::Move, _) => {
+            let by = to - start;
+            if by.length() < 0.5 {
+                return None;
+            }
+            // Here up is positive, unlike for atoms.
+            DrawOp::MoveSelection { selection: what.thing(g)?, dx: by.x.into(), dy: by.y.into() }
+        }
+        (Pen::Caption, _) => DrawOp::AddTextBox { x, y, markup: label.to_owned(), font_size_pt: None },
+        (Pen::Arrow(kind), _) => {
+            // A click makes one of a usual length.
+            let end = if dragged { to } else { start + vec2(3.0 * len, 0.0) };
+            let level = (end.y - start.y).abs() < 0.12 * (end.x - start.x).abs();
+            let curved = matches!(
+                kind,
+                ArrowKind::CurvedMechanism | ArrowKind::CurvedFishhook | ArrowKind::CurvedByproduct
+            );
+            let y2 = if level && !curved { start.y } else { end.y };
+            DrawOp::AddArrow { kind, x1: x, y1: y, x2: end.x.into(), y2: y2.into(), above: None, below: None }
+        }
+        (Pen::Shape(shape), _) if dragged => {
+            DrawOp::AddShape { shape, x1: x, y1: y, x2: to.x.into(), y2: to.y.into(), title: None }
+        }
+        (Pen::Stamp(kind), _) => DrawOp::AddStamp { kind, x, y, on_arrow_id: None },
         (Pen::Bond(preset), Under::Atom(id)) => {
             let onto = match under(g, to, len) {
                 Under::Atom(other) if other != id && dragged => Some(other.to_string()),
@@ -252,7 +440,7 @@ fn operation(pen: Pen, label: &str, g: &SceneGraph, from: (Under, Pos2), to: Pos
             }
         }
         (Pen::Bond(preset), Under::Bond(id)) => DrawOp::BondClick { bond_id: id.to_string(), preset },
-        (Pen::Bond(preset), Under::Paper) => {
+        (Pen::Bond(preset), _) => {
             DrawOp::BondAtPoint { x, y, preset, angle_deg: Some(if dragged { angle(15.0) } else { -30.0 }) }
         }
         (Pen::Chain, _) => DrawOp::Chain {
@@ -265,21 +453,31 @@ fn operation(pen: Pen, label: &str, g: &SceneGraph, from: (Under, Pos2), to: Pos
         },
         (Pen::Ring(ring), Under::Atom(id)) => DrawOp::RingOnAtom { ring, atom_id: id.to_string() },
         (Pen::Ring(ring), Under::Bond(id)) => DrawOp::FuseRing { ring, bond_id: id.to_string() },
-        (Pen::Ring(ring), Under::Paper) => DrawOp::StampRing { ring, x, y },
+        (Pen::Ring(ring), _) => DrawOp::StampRing { ring, x, y },
         (Pen::Atom, Under::Atom(id)) => {
             DrawOp::SetLabel { atom_id: Some(id.to_string()), x, y, text: label.to_owned() }
         }
         (Pen::Atom, Under::Paper) => DrawOp::SetLabel { atom_id: None, x, y, text: label.to_owned() },
-        (Pen::Atom, Under::Bond(_)) | (Pen::Erase, Under::Paper) => return None,
-        (Pen::Erase, _) => return erase(what),
+        (Pen::Atom | Pen::Shape(_), _) | (Pen::Erase, Under::Paper) => return None,
+        (Pen::Erase, _) => return erase(g, what),
     })
 }
 
-fn erase(what: Under) -> Option<DrawOp> {
+fn erase(g: &SceneGraph, what: Under) -> Option<DrawOp> {
+    if let Some(s) = what.thing(g) {
+        return Some(DrawOp::DeleteSelection {
+            atom_ids: Vec::new(),
+            bond_ids: Vec::new(),
+            arrow_ids: s.arrow_ids,
+            text_ids: s.text_ids,
+            shape_ids: s.shape_ids,
+            stamp_ids: s.stamp_ids,
+        });
+    }
     match what {
         Under::Atom(id) => Some(DrawOp::EraseAtom { atom_id: id.to_string() }),
         Under::Bond(id) => Some(DrawOp::EraseBond { bond_id: id.to_string() }),
-        Under::Paper => None,
+        _ => None,
     }
 }
 
@@ -320,10 +518,31 @@ fn paint(p: &Painter, d: &DisplayScene, paper: &Paper) {
     }
 }
 
+/// Length of a bond on screen, in points, when the drawing is at 100%.
+const EASY: f32 = 60.0;
+
+/// A faint grid of points, six bonds apart.
+fn dots(p: &Painter, paper: &Paper, len: f32) {
+    let step = 6.0 * len;
+    if step * paper.zoom < 30.0 {
+        return;
+    }
+    let (min, max) = (paper.back(paper.rect.min), paper.back(paper.rect.max));
+    let mut y = (min.y / step).ceil() * step;
+    while y < max.y {
+        let mut x = (min.x / step).ceil() * step;
+        while x < max.x {
+            p.circle_filled(paper.at(pos2(x, y)), 0.8, theme::STRONG_LINE);
+            x += step;
+        }
+        y += step;
+    }
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn ghost(p: &Painter, preview: &EditPreviewDto, paper: &Paper, width: f32) {
     let at = |x: f64, y: f64| paper.at(pos2(x as f32, y as f32));
-    for (all, color) in [(&preview.removed, theme::ERROR), (&preview.added, theme::PRIMARY)] {
+    for (all, color) in [(&preview.removed, theme::ERROR), (&preview.added, theme::SELECTION)] {
         for b in all {
             let (a, c) = (at(b.x1, b.y1), at(b.x2, b.y2));
             let side = (c - a).normalized().rot90() * width * 2.2;
@@ -333,12 +552,13 @@ fn ghost(p: &Painter, preview: &EditPreviewDto, paper: &Paper, width: f32) {
                 _ => &[0.0],
             };
             for o in offsets {
-                let stroke = Stroke::new(if b.stereo > 0 { width * 2.5 } else { width }, color.gamma_multiply(0.55));
+                let stroke =
+                    Stroke::new(if b.stereo > 0 { width * 2.5 } else { width }, color.gamma_multiply(0.55));
                 p.line_segment([a + side * *o, c + side * *o], stroke);
             }
         }
     }
-    for (all, color) in [(&preview.removed_atoms, theme::ERROR), (&preview.new_atoms, theme::PRIMARY)] {
+    for (all, color) in [(&preview.removed_atoms, theme::ERROR), (&preview.new_atoms, theme::SELECTION)] {
         for [x, y] in all {
             p.circle_filled(at(*x, *y), width * 1.8, color.gamma_multiply(0.55));
         }
@@ -353,8 +573,7 @@ impl BondSmith {
 
     /// Show the structure, to draw in.
     pub fn draw(&mut self) {
-        self.drawing = true;
-        self.hand = crate::view1d::Hand::default();
+        self.go(Mode::Draw);
     }
 
     fn bond_length(&self) -> f32 {
@@ -393,6 +612,11 @@ impl BondSmith {
 
     /// Draw what was typed: a SMILES or a name.
     pub fn draw_typed(&mut self) {
+        self.insert_typed(true);
+    }
+
+    /// As [`Self::draw_typed`], in place of what is drawn or beside it.
+    pub fn insert_typed(&mut self, replace: bool) {
         let text = self.sketch.typed.trim().to_owned();
         if text.is_empty() {
             return;
@@ -402,11 +626,19 @@ impl BondSmith {
             Some(known) => known.smiles,
             None => text.clone(),
         };
-        let omitted = chem_model::naming::scene_from_smiles(&smiles, "", 14.4).map_or(0, |d| d.omitted_stereo);
+        let omitted =
+            chem_model::naming::scene_from_smiles(&smiles, "", 14.4).map_or(0, |d| d.omitted_stereo);
         let plain = !chem_rdkit_known(self);
-        if self.act(|e| e.load_smiles(&smiles)).is_none() {
+        let done = if replace || !self.has_structure() {
+            self.act(|e| e.load_smiles(&smiles)).is_some()
+        } else {
+            self.act(|e| e.insert_smiles(&smiles, None, None)).is_some()
+        };
+        if !done {
             if !named() {
-                self.error = Some(format!("\u{201c}{text}\u{201d} is neither a SMILES nor a name that is known here."));
+                self.error = Some(format!(
+                    "\u{201c}{text}\u{201d} is neither a SMILES nor a name that is known here."
+                ));
             }
             return;
         }
@@ -422,42 +654,183 @@ impl BondSmith {
         }
     }
 
-    pub(crate) fn pens(&mut self, ui: &mut Ui) {
-        let sketch = &mut self.sketch;
-        for (pen, name) in Pen::FIRST {
-            if theme::toggle(ui, name, sketch.pen == pen).on_hover_text(pen.hint()).clicked() {
-                sketch.pen = pen;
+    /// The workspace for drawing.
+    pub(crate) fn draw_space(&mut self, ui: &mut Ui, free: bool) {
+        let rail = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 8));
+        egui::Panel::left("rail").exact_size(44.0).resizable(false).frame(rail).show(ui, |ui| {
+            ui.add_enabled_ui(free, |ui| self.rail(ui));
+        });
+        let white = egui::Frame::new().fill(Color32::WHITE);
+        egui::CentralPanel::default().frame(white).show(ui, |ui| {
+            if let Some((what, _)) = self.working() {
+                crate::spectra::busy(ui, what);
+                return;
             }
-        }
-        ui.separator();
-        for (ring, name) in &Pen::RINGS[..3] {
-            let pen = Pen::Ring(*ring);
-            if theme::toggle(ui, name, sketch.pen == pen).on_hover_text(pen.hint()).clicked() {
-                sketch.pen = pen;
+            let all = ui.available_rect_before_wrap();
+            self.canvas(ui);
+            self.pen_options(ui, all);
+            self.zoom_buttons(ui, all);
+        });
+    }
+
+    /// The tools, one above the other.
+    fn rail(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+        let tool = |ui: &mut Ui, icon: Icon, name: &str, on: bool| {
+            let (rect, r) = ui.allocate_exact_size(vec2(32.0, 31.0), Sense::click());
+            let enabled = ui.is_enabled();
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, name));
+            let (fill, line, ink) = match (on, r.hovered()) {
+                (true, _) => (theme::TINT, theme::TINT_LINE, theme::PRIMARY_INK),
+                (_, true) => (theme::LIGHT, Color32::TRANSPARENT, theme::TEXT),
+                _ => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::INK2),
+            };
+            ui.painter().rect(rect, 7.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+            if r.has_focus() {
+                ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.5, theme::SELECTION), StrokeKind::Inside);
             }
+            icon.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(17.0, 17.0)), ink);
+            r.on_hover_cursor(CursorIcon::PointingHand)
+        };
+        let gap = |ui: &mut Ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(32.0, 5.0), Sense::hover());
+            ui.painter().hline(
+                r.shrink2(vec2(6.0, 0.0)).x_range(),
+                r.center().y,
+                Stroke::new(1.0, theme::STRONG_LINE),
+            );
+        };
+        egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                for (icon, name, first) in RAIL {
+                    let on = self.sketch.pen.is_kind_of(first);
+                    if tool(ui, icon, name, on).on_hover_text(format!("{name}\n{}", first.hint())).clicked()
+                        && !on
+                    {
+                        self.sketch.pen = first;
+                    }
+                }
+                gap(ui);
+                let r = ui
+                    .add_enabled_ui(self.has_structure(), |ui| tool(ui, icons::CLEANUP, "Clean Up 2D", false))
+                    .inner;
+                if r.on_hover_text("Clean Up 2D: even lengths and angles").clicked() {
+                    self.run_command(Do::CleanUp, &ui.ctx().clone());
+                }
+                let r =
+                    ui.add_enabled_ui(self.has_structure(), |ui| tool(ui, icons::FLIP, "Flip", false)).inner;
+                if r.on_hover_text("Mirror the drawing from left to right").clicked() {
+                    self.edit(&DrawOp::Flip { horizontal: true });
+                }
+                gap(ui);
+                let look = Look {
+                    font: Face::MonoBold,
+                    size: 9.5,
+                    high: 24.0,
+                    pad: vec2(0.0, 0.0),
+                    line: theme::LINE,
+                    ink: theme::INK2,
+                    ..Look::PLAIN
+                };
+                let on = self.sketch.numbers;
+                let look = if on {
+                    Look { fill: theme::TINT, line: theme::TINT_LINE, ink: theme::PRIMARY_INK, ..look }
+                } else {
+                    look
+                };
+                let r = button_with(ui, "#", look, Extra { wide: true, on, ..Extra::default() });
+                if r.on_hover_text("Number the atoms").clicked() {
+                    self.sketch.numbers = !on;
+                }
+            });
+    }
+
+    /// The bar above the drawing with the kinds of the tool in hand.
+    fn pen_options(&mut self, ui: &mut Ui, all: Rect) {
+        let pen = self.sketch.pen;
+        let text = matches!(pen, Pen::Atom | Pen::Caption);
+        if pen.options().is_empty() && !text {
+            return;
         }
-        let other = Pen::RINGS[3..].iter().find(|(r, _)| sketch.pen == Pen::Ring(*r));
-        egui::ComboBox::from_id_salt("rings").selected_text(other.map_or("Other rings", |r| r.1)).show_ui(ui, |ui| {
-            for (ring, name) in &Pen::RINGS[3..] {
-                ui.selectable_value(&mut sketch.pen, Pen::Ring(*ring), *name);
+        // As wide as it was in the last frame, in the middle.
+        let id = ui.id().with(("options", std::mem::discriminant(&pen)));
+        let wide = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(400.0).min(all.width() - 16.0);
+        let rect = Rect::from_center_size(pos2(all.center().x, all.top() + 25.0), vec2(wide, 30.0));
+        let mut used = wide;
+        crate::spectra::floating(ui, rect, |ui| {
+            let start = ui.cursor().left();
+            for (p, name) in pen.options() {
+                if theme::toggle(ui, name, pen == *p).clicked() {
+                    self.sketch.pen = *p;
+                }
+            }
+            if text {
+                for atom in Pen::ATOMS {
+                    let on = pen == Pen::Atom && self.sketch.label == atom;
+                    if theme::toggle(ui, atom, on).clicked() {
+                        (self.sketch.pen, self.sketch.label) = (Pen::Atom, atom.into());
+                    }
+                }
+                let field = egui::TextEdit::singleline(&mut self.sketch.label).desired_width(110.0);
+                ui.add(field).on_hover_text(
+                    "Any element or group, such as Si, OMe or NHBoc, or the text of a caption",
+                );
+                for (p, name) in [(Pen::Atom, "Atom / Group"), (Pen::Caption, "Caption")] {
+                    if theme::toggle(ui, name, pen == p).clicked() {
+                        self.sketch.pen = p;
+                    }
+                }
+            }
+            if matches!(pen, Pen::Bond(_)) {
+                for name in ["Wavy", "Dative", "Undercut"] {
+                    not_yet(ui, name, Look::OPTION);
+                }
+                ui.add(
+                    egui::Label::new(Face::Regular.text("click bond = cycle order", 11.0, theme::GRAY))
+                        .extend(),
+                );
+            }
+            used = ui.min_rect().right() - start + 12.0;
+        });
+        if (used - wide).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn zoom_buttons(&mut self, ui: &mut Ui, all: Rect) {
+        let rect = Rect::from_min_size(all.left_bottom() + vec2(12.0, -44.0), vec2(136.0, 32.0));
+        let easy = EASY / self.bond_length();
+        crate::spectra::floating(ui, rect, |ui| {
+            let look = Look {
+                font: Face::Semibold,
+                size: 11.5,
+                high: 24.0,
+                pad: vec2(7.0, 0.0),
+                ink: theme::TEXT,
+                ..Look::OPTION
+            };
+            let now = self.sketch.look.map_or(easy, |l| l.0);
+            let mut by = None;
+            if button(ui, "\u{2212}", look).on_hover_text("Smaller").clicked() {
+                by = Some(now / 1.2);
+            }
+            let text = format!("{:.0}%", now / easy * 100.0);
+            if button(ui, &text, Look { font: Face::Mono, ..look }).on_hover_text("Click for 100%").clicked()
+            {
+                by = Some(easy);
+            }
+            if button(ui, "+", look).on_hover_text("Larger").clicked() {
+                by = Some(now * 1.2);
+            }
+            if button(ui, "Fit", look).on_hover_text("All of the drawing (Home)").clicked() {
+                self.sketch.look = None;
+            }
+            if let (Some(zoom), Some(look)) = (by, self.sketch.look.as_mut()) {
+                look.0 = zoom.clamp(easy * 0.1, easy * 8.0);
             }
         });
-        ui.separator();
-        for atom in Pen::ATOMS {
-            let on = sketch.pen == Pen::Atom && sketch.label == atom;
-            if theme::toggle(ui, atom, on).on_hover_text(Pen::Atom.hint()).clicked() {
-                (sketch.pen, sketch.label) = (Pen::Atom, atom.into());
-            }
-        }
-        let field = egui::TextEdit::singleline(&mut sketch.label).desired_width(54.0);
-        let r = ui.add(field).on_hover_text("Any element or group, such as Si, OMe or NHBoc");
-        if r.changed() || r.gained_focus() {
-            sketch.pen = Pen::Atom;
-        }
-        ui.separator();
-        if ui.button("Whole").on_hover_text("All of the drawing (Home)").clicked() {
-            sketch.look = None;
-        }
     }
 
     /// The drawing in the middle of the window.
@@ -466,13 +839,19 @@ impl BondSmith {
         let r = ui.allocate_rect(rect, Sense::click_and_drag());
         let len = self.bond_length();
         let Some(d) = self.laid_out() else {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "This structure cannot be shown.", FontId::proportional(14.0), theme::GRAY);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "This structure cannot be shown.",
+                FontId::proportional(14.0),
+                theme::GRAY,
+            );
             return;
         };
-        let easy = 42.0 / len;
+        let easy = EASY / len;
         if self.sketch.look.is_none() {
             let paper = if self.has_structure() {
-                Paper::fitting(rect.shrink(30.0), &d, easy)
+                Paper::fitting(rect.shrink(60.0), &d, 1.54 * easy)
             } else {
                 Paper { rect, zoom: easy, middle: Pos2::ZERO }
             };
@@ -499,21 +878,30 @@ impl BondSmith {
         let paper = Paper { middle: self.sketch.look.map_or(middle, |l| l.1), ..paper };
         self.sketch.frame = Some(paper);
         let p = ui.painter_at(rect);
+        dots(&p, &paper, len);
         if let Some(at) = r.hover_pos().filter(|_| self.sketch.drag.is_none()) {
             let g = &self.engine.scene;
             match under(g, paper.back(at), len) {
                 Under::Atom(id) => {
                     if let Some(c) = place(g, id) {
-                        p.circle_filled(paper.at(c), 0.3 * len * zoom, theme::PRIMARY.gamma_multiply(0.18));
+                        p.circle_filled(paper.at(c), 0.3 * len * zoom, theme::SELECTION.gamma_multiply(0.18));
                     }
                 }
                 Under::Bond(id) => {
-                    if let Some((a, b)) = g.bond(id).and_then(|b| Some((place(g, b.begin)?, place(g, b.end)?))) {
-                        let stroke = Stroke::new(0.3 * len * zoom, theme::PRIMARY.gamma_multiply(0.18));
+                    if let Some((a, b)) =
+                        g.bond(id).and_then(|b| Some((place(g, b.begin)?, place(g, b.end)?)))
+                    {
+                        let stroke = Stroke::new(0.3 * len * zoom, theme::SELECTION.gamma_multiply(0.18));
                         p.line_segment([paper.at(a), paper.at(b)], stroke);
                     }
                 }
                 Under::Paper => {}
+                thing => {
+                    if let Some(r) = thing.place_of(g) {
+                        let r = Rect::from_two_pos(paper.at(r.min), paper.at(r.max));
+                        p.rect_stroke(r, 4.0, Stroke::new(1.0, theme::SELECTION), StrokeKind::Outside);
+                    }
+                }
             }
         }
         paint(&p, &d, &paper);
@@ -521,10 +909,33 @@ impl BondSmith {
             && let Ok(preview) = self.engine.preview_edit(&op)
         {
             ghost(&p, &preview, &paper, (0.06 * len * zoom).max(1.5));
+            #[allow(clippy::cast_possible_truncation)]
+            let at = |x: f64, y: f64| paper.at(pos2(x as f32, y as f32));
+            let stroke = Stroke::new(1.5, theme::SELECTION);
+            match op {
+                DrawOp::AddArrow { x1, y1, x2, y2, .. } => {
+                    p.arrow(at(x1, y1), at(x2, y2) - at(x1, y1), stroke)
+                }
+                DrawOp::AddShape { x1, y1, x2, y2, .. } => {
+                    p.rect_stroke(
+                        Rect::from_two_pos(at(x1, y1), at(x2, y2)),
+                        2.0,
+                        stroke,
+                        StrokeKind::Middle,
+                    );
+                }
+                _ => {}
+            }
         }
         if !self.has_structure() {
             let text = "Draw here, or type a name or SMILES at the right.";
-            p.text(rect.center_top() + vec2(0.0, 24.0), Align2::CENTER_TOP, text, FontId::proportional(14.0), theme::GRAY);
+            p.text(
+                rect.center_top() + vec2(0.0, 60.0),
+                Align2::CENTER_TOP,
+                text,
+                FontId::proportional(14.0),
+                theme::GRAY,
+            );
         }
     }
 
@@ -543,21 +954,37 @@ impl BondSmith {
             });
         }
         // Keys work on what is under the pointer.
-        if r.hovered() && !ui.ctx().egui_wants_keyboard_input() && self.sketch.drag.is_none() {
+        if self.sketch.hover_keys
+            && r.hovered()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && self.sketch.drag.is_none()
+        {
             let hit = |k: Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
             if (hit(Key::Delete) || hit(Key::Backspace))
-                && let Some(op) = erase(hovered)
+                && let Some(op) = erase(&self.engine.scene, hovered)
             {
                 self.edit(&op);
                 return None;
             }
             if let Under::Atom(id) = hovered {
                 let keys = [
-                    (Key::C, "C"), (Key::N, "N"), (Key::O, "O"), (Key::S, "S"), (Key::F, "F"), (Key::P, "P"),
-                    (Key::L, "Cl"), (Key::B, "Br"), (Key::I, "I"),
+                    (Key::C, "C"),
+                    (Key::N, "N"),
+                    (Key::O, "O"),
+                    (Key::S, "S"),
+                    (Key::F, "F"),
+                    (Key::P, "P"),
+                    (Key::L, "Cl"),
+                    (Key::B, "Br"),
+                    (Key::I, "I"),
                 ];
                 if let Some((_, text)) = keys.into_iter().find(|(k, _)| hit(*k)) {
-                    self.edit(&DrawOp::SetLabel { atom_id: Some(id.to_string()), x: 0.0, y: 0.0, text: text.into() });
+                    self.edit(&DrawOp::SetLabel {
+                        atom_id: Some(id.to_string()),
+                        x: 0.0,
+                        y: 0.0,
+                        text: text.into(),
+                    });
                     return None;
                 }
             }
@@ -565,7 +992,8 @@ impl BondSmith {
         if r.drag_started() {
             let from = paper.back(ui.input(|i| i.pointer.press_origin()).unwrap_or(at));
             let what = under(&self.engine.scene, from, len);
-            self.sketch.panning = !r.drag_started_by(PointerButton::Primary) || (pen == Pen::Move && what == Under::Paper);
+            self.sketch.panning =
+                !r.drag_started_by(PointerButton::Primary) || (pen == Pen::Move && what == Under::Paper);
             if !self.sketch.panning {
                 self.sketch.drag = Some((what, from));
             }
@@ -592,7 +1020,7 @@ impl BondSmith {
             return None;
         }
         if r.secondary_clicked() {
-            if let Some(op) = erase(hovered) {
+            if let Some(op) = erase(&self.engine.scene, hovered) {
                 self.edit(&op);
             }
             return None;
@@ -602,69 +1030,155 @@ impl BondSmith {
         }
         let from = self.sketch.drag.unwrap_or((hovered, here));
         // Nothing would be seen of a plain hover with these, or too much.
-        let quiet = self.sketch.drag.is_none() && (pen == Pen::Move || (pen == Pen::Chain && hovered == Under::Paper));
+        let quiet = self.sketch.drag.is_none()
+            && (matches!(pen, Pen::Move | Pen::Caption | Pen::Arrow(_) | Pen::Stamp(_))
+                || (pen == Pen::Chain && hovered == Under::Paper));
         if quiet { None } else { operation(pen, &label, &self.engine.scene, from, here, len) }
     }
 
     /// The panel beside the drawing.
     pub(crate) fn structure_panel(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        heading(ui, "Name or SMILES");
-        ui.horizontal(|ui| {
-            let field = egui::TextEdit::singleline(&mut self.sketch.typed).desired_width(190.0).hint_text("ibuprofen");
-            let r = ui.add(field);
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if main_button(ui, "Draw").on_hover_text("Replaces what is drawn now").clicked() || enter {
-                self.draw_typed();
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.set_max_width(ui.available_width() - 10.0);
+            let q = self.engine.properties.clone();
+            let label = self.compounds.iter().find(|c| c.active).map_or("", |c| c.label.as_str());
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    not_yet(ui, "3D View", Look::LINK);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let text = format!("Properties \u{b7} {label}").to_uppercase();
+                        ui.add(egui::Label::new(Face::Bold.text(text, 11.0, theme::INK2)).truncate());
+                    });
+                });
+            });
+            if self.has_structure() {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().interact_size.y = 18.0;
+                    fact(ui, "Formula", &q.formula);
+                    fact(ui, "CIAAW 2021 MW", &format!("{:.3}", q.ciaaw_mw));
+                    if let Some(name) = self.engine.structure_to_name() {
+                        fact(ui, "Name", &name);
+                    }
+                    fact(ui, "CODATA Exact Mass", &format!("{:.6}", q.codata_exact_mass));
+                    fact(ui, "[M + H]\u{207a}", &format!("{:.5}", q.esi_m_plus_h));
+                    fact(ui, "[M + Na]\u{207a}", &format!("{:.5}", q.esi_m_plus_na));
+                    fact(ui, "[M \u{2212} H]\u{207b}", &format!("{:.5}", q.esi_m_minus_h));
+                    fact(ui, "SMILES", &q.smiles);
+                    if q.rdkit_ready {
+                        fact(ui, "InChIKey", &q.inchi_key);
+                    }
+                });
+                if button_with(ui, "Clear canvas", Look::PLAIN, Extra { icon: Some(icons::CLEAR), ..Extra::default() }).clicked() {
+                    self.edit(&DrawOp::ClearCanvas);
+                    self.sketch.look = None;
+                }
+                rule(ui);
+                self.med_chem(ui);
+                rule(ui);
+                let frame = egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, theme::LINE)).corner_radius(6);
+                frame.inner_margin(7.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if q.warnings.is_empty() {
+                        let text = "\u{2713} Structure Check \u{b7} No valence or stereo problems";
+                        ui.add(egui::Label::new(Face::Medium.text(text, 11.0, theme::OK)).truncate());
+                    }
+                    for w in &q.warnings {
+                        ui.label(Face::Semibold.text(&w.title, 11.0, theme::WARNING)).on_hover_text(&w.message);
+                    }
+                });
+                rule(ui);
+                title(ui, "Copy as...");
+                if wide(ui, "Copy \u{b7} SMILES", Look { line: theme::PRIMARY, fill: theme::TINT, ink: theme::TEXT, high: 31.0, ..Look::PLAIN }).clicked() {
+                    self.copy_smiles(ui.ctx());
+                }
+            } else {
+                ui.label(small("Nothing is drawn yet. Files such as .mol, .sdf, .cdx and .cdxml can also be opened, or dropped here."));
             }
+            rule(ui);
+            ui.horizontal(|ui| {
+                title(ui, "Insert SMILES or name");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Quick Insert...", Look::LINK).clicked() {
+                        self.run_command(Do::Insert, &ui.ctx().clone());
+                    }
+                });
+            });
+            let field = egui::TextEdit::singleline(&mut self.sketch.typed).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0));
+            let r = ui.add(field.font(Face::Mono.size(11.5)).hint_text("e.g. c1ccc2ccccc2c1"));
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            theme::check(ui, &mut self.sketch.replace, Face::Regular.text("Replace current structure", 11.0, theme::INK2));
+            if wide(ui, "Insert at Canvas", Look::MAIN).clicked() || enter {
+                self.insert_typed(self.sketch.replace);
+            }
+            rule(ui);
+            title(ui, "Export & Hand-Off");
+            ui.add_enabled_ui(self.has_structure(), |ui| {
+                let extra = Extra { icon: Some(icons::EXPORT), ..Extra::default() };
+                if button_with(ui, "Export Options...", Look::PLAIN, extra).on_hover_text("MOL, CDXML, SVG or PDF").clicked() {
+                    self.ask_structure();
+                }
+            });
         });
-        if !self.has_structure() {
-            ui.add_space(8.0);
-            ui.label("Nothing is drawn yet. Files of MDL Molfile, SDF, CDX and CDXML can also be opened, or dropped here.");
+    }
+
+    /// What a medicinal chemist looks at first.
+    fn med_chem(&mut self, ui: &mut Ui) {
+        let Some(d) = self.engine.compute_descriptors() else { return };
+        ui.horizontal(|ui| {
+            title(ui, "Med-Chem");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let open = self.sketch.med_chem;
+                if button(ui, if open { "Hide" } else { "Show" }, Look::LINK).clicked() {
+                    self.sketch.med_chem = !open;
+                }
+                theme::pill(
+                    ui,
+                    format!("QED {:.2}", d.qed),
+                    Face::Mono.size(9.5),
+                    theme::INK2,
+                    Color32::WHITE,
+                    theme::LINE,
+                    99,
+                );
+                let (text, ink) = if d.lipinski_pass {
+                    ("Ro5 \u{2713}".into(), theme::OK)
+                } else {
+                    (format!("Ro5 {}", d.lipinski_violations), theme::WARNING)
+                };
+                theme::pill(ui, text, Face::Mono.size(9.5), ink, Color32::WHITE, ink, 99)
+                    .on_hover_text("Lipinski's rule of five");
+            });
+        });
+        if !self.sketch.med_chem {
             return;
         }
-        let q = self.engine.properties.clone();
-        heading(ui, "Compound");
-        if let Some(name) = self.engine.structure_to_name() {
-            ui.add(egui::Label::new(name).wrap().selectable(true));
-        }
-        egui::Grid::new("compound").num_columns(2).show(ui, |ui| {
-            for (name, value) in [
-                ("Formula", q.formula.clone()),
-                ("Molar mass", format!("{:.3}", q.ciaaw_mw)),
-                ("Exact mass", format!("{:.4}", q.codata_exact_mass)),
-                ("[M+H]+", format!("{:.4}", q.esi_m_plus_h)),
-                ("[M+Na]+", format!("{:.4}", q.esi_m_plus_na)),
-                ("[M-H]-", format!("{:.4}", q.esi_m_minus_h)),
-            ] {
-                ui.label(name);
-                ui.add(egui::Label::new(value).selectable(true));
-                ui.end_row();
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.spacing_mut().interact_size.y = 18.0;
+            fact(ui, "cLogP", &format!("{:.2}", d.clogp));
+            fact(ui, "TPSA", &format!("{:.1} \u{c5}\u{b2}", d.tpsa));
+            fact(ui, "H-Bond Donors / Acceptors", &format!("{} / {}", d.hbd, d.hba));
+            fact(ui, "Rotatable Bonds", &d.rot_bonds.to_string());
+            fact(ui, "Fsp\u{b3}", &format!("{:.2}", d.fsp3));
+            for k in &d.pka_estimates {
+                fact(ui, &format!("pKa, {} ({})", k.group, k.kind), &format!("about {:.1}", k.value));
+            }
+            for a in &d.structural_alerts {
+                ui.label(Face::Medium.text(&a.name, 11.0, theme::WARNING)).on_hover_text(&a.description);
             }
         });
-        for w in &q.warnings {
-            ui.label(egui::RichText::new(&w.message).color(theme::ERROR));
+    }
+
+    pub(crate) fn copy_smiles(&mut self, ctx: &egui::Context) {
+        match self.engine.export_chemical_format_bytes("smiles") {
+            Ok((bytes, ..)) => {
+                ctx.copy_text(String::from_utf8_lossy(&bytes).trim().to_owned());
+                self.message = "Copied the SMILES".into();
+            }
+            Err(e) => self.error = Some(e),
         }
-        ui.add_space(6.0);
-        ui.checkbox(&mut self.sketch.numbers, "Number the atoms");
-        ui.horizontal(|ui| {
-            if ui.button("Copy SMILES").clicked() {
-                match self.engine.export_chemical_format_bytes("smiles") {
-                    Ok((bytes, ..)) => {
-                        ui.ctx().copy_text(String::from_utf8_lossy(&bytes).trim().to_owned());
-                        self.message = "Copied".into();
-                    }
-                    Err(e) => self.error = Some(e),
-                }
-            }
-            if ui.button("Export...").clicked() {
-                self.ask_structure();
-            }
-            if ui.button("Clear").clicked() {
-                self.edit(&DrawOp::ClearCanvas);
-                self.sketch.look = None;
-            }
-        });
     }
 
     pub fn export_structure(&mut self, path: &std::path::Path) {
@@ -722,7 +1236,9 @@ impl BondSmith {
         if let Some(m) = self.selected.clone() {
             if let Some(link) = of_atom.clone().find(|l| l.multiplet_id == m).map(|l| l.id.clone()) {
                 self.act(|e| e.delete_assignment_link(&link));
-            } else if self.on_protons() && self.engine.scene.atom(id).is_some_and(|a| a.implicit_h + a.explicit_h == 0) {
+            } else if self.on_protons()
+                && self.engine.scene.atom(id).is_some_and(|a| a.implicit_h + a.explicit_h == 0)
+            {
                 self.message = format!("{} has no hydrogens", atom_name(&self.engine.scene, id));
             } else {
                 self.assign(&[name], &m);
@@ -736,18 +1252,22 @@ impl BondSmith {
 
     /// The structure beside the spectra. Atoms of the signal that is picked out are marked.
     pub(crate) fn picture(&mut self, ui: &mut Ui) {
+        if !self.has_structure() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.4);
+                ui.label(Face::Regular.text("Assigning needs a structure.", 12.5, theme::GRAY));
+                if button(ui, "Draw the Structure", Look::MAIN).clicked() {
+                    self.draw();
+                }
+            });
+            return;
+        }
+        let estimated = if self.predicted { self.predictions() } else { Vec::new() };
         let Some(d) = self.laid_out() else { return };
-        ui.horizontal(|ui| {
-            ui.label(small("Structure"));
-            if ui.small_button("Draw").clicked() {
-                self.draw();
-            }
-        });
         let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let p = ui.painter_at(rect);
-        p.rect(rect, 4.0, Color32::WHITE, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
         let len = self.bond_length();
-        let paper = Paper::fitting(rect.shrink(4.0), &d, 30.0 / len);
+        let paper = Paper::fitting(rect.shrink2(vec2(50.0, 30.0)), &d, 42.0 / len);
         self.sketch.picture = Some(paper);
         let g = &self.engine.scene;
         let size = (0.36 * len * paper.zoom).max(5.0);
@@ -755,21 +1275,69 @@ impl BondSmith {
         for l in self.links.iter().filter(|_| !self.two && !self.lcms) {
             if let Some(c) = l.atom_id.parse().ok().and_then(|id| place(g, id)) {
                 let on = picked == Some(&l.multiplet_id);
-                let fill = if on { Color32::from_rgb(0xcf, 0xb5, 0xe8) } else { Color32::from_rgb(0xec, 0xe5, 0xf4) };
+                let fill = if on {
+                    Color32::from_rgb(0xbd, 0xd0, 0xf8)
+                } else {
+                    Color32::from_rgb(0xd9, 0xf2, 0xe8)
+                };
                 p.circle_filled(paper.at(c), size, fill);
             }
         }
         paint(&p, &d, &paper);
+        let mut pills: Vec<Rect> = Vec::new();
+        for e in &estimated {
+            let Some(id) = e.atom_id.parse::<AtomId>().ok() else { continue };
+            let Some(c) = place(g, id) else { continue };
+            // Away from the neighbors.
+            let others = g.bonds.iter().filter_map(|b| match (b.begin == id, b.end == id) {
+                (true, _) => place(g, b.end),
+                (_, true) => place(g, b.begin),
+                _ => None,
+            });
+            let away = others.fold(egui::Vec2::ZERO, |v, o| v + (c - o).normalized());
+            let away = if away.length() < 0.1 { vec2(0.0, 1.0) } else { away.normalized() };
+            // Turned aside where a label of the drawing is in the way.
+            let spot =
+                |turn: f32| paper.at(c) + (egui::emath::Rot2::from_angle(turn) * away) * vec2(40.0, 26.0);
+            let free = |p: &Pos2| {
+                let mine = Rect::from_center_size(*p, vec2(48.0, 17.0));
+                pills.iter().all(|o| !o.intersects(mine))
+                    && d.label_boxes.iter().all(|b| {
+                        let b = Rect::from_two_pos(
+                            paper.at(pos2(b.tight_ink.min_x, b.tight_ink.min_y)),
+                            paper.at(pos2(b.tight_ink.max_x, b.tight_ink.max_y)),
+                        );
+                        !b.intersects(mine)
+                    })
+            };
+            let at = [0.0, 0.8, -0.8, 1.6, -1.6].map(spot).into_iter().find(free).unwrap_or(spot(0.0));
+            let text = p.layout_no_wrap(
+                format!("\u{3b4} {:.2}", e.shift_ppm),
+                Face::MonoBold.size(9.5),
+                theme::ESTIMATE,
+            );
+            let pill = Rect::from_center_size(at, text.size() + vec2(12.0, 4.0));
+            pills.push(pill);
+            p.rect(
+                pill,
+                7.0,
+                Color32::from_rgb(0xf5, 0xf4, 0xfe),
+                Stroke::new(1.0, Color32::from_rgb(0xcb, 0xc8, 0xf3)),
+                StrokeKind::Inside,
+            );
+            p.galley(pill.min + vec2(6.0, 2.0), text, theme::ESTIMATE);
+        }
         if self.two || self.lcms {
             return;
         }
         let nearest = |at: Pos2| {
-            let atoms = g.atoms.iter().filter_map(|a| Some((a.id, (paper.at(place(g, a.id)?) - at).length())));
+            let atoms =
+                g.atoms.iter().filter_map(|a| Some((a.id, (paper.at(place(g, a.id)?) - at).length())));
             atoms.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|a| a.1 < size.max(10.0)).map(|a| a.0)
         };
         let Some(id) = r.hover_pos().or(r.interact_pointer_pos()).and_then(nearest) else { return };
         if let Some(c) = place(g, id) {
-            p.circle_stroke(paper.at(c), size, Stroke::new(1.5, theme::MULTIPLET));
+            p.circle_stroke(paper.at(c), size, Stroke::new(1.5, theme::SELECTION));
         }
         ui.set_cursor_icon(CursorIcon::PointingHand);
         if r.clicked() {
@@ -777,53 +1345,203 @@ impl BondSmith {
         }
     }
 
-    /// The panel with the assignment of every signal.
-    pub(crate) fn assignments(&mut self, ui: &mut Ui) {
-        if !self.has_structure() {
-            ui.label("Assigning needs a structure.");
-            if main_button(ui, "Draw the structure").clicked() {
-                self.draw();
-            }
-            return;
+    /// Shifts estimated for the nucleus on screen, one for each atom that has any.
+    pub(crate) fn predictions(&mut self) -> Vec<PredictedShiftDto> {
+        let proton = self.on_protons();
+        if let Some((of, p, all)) = &self.sketch.estimated
+            && *p == proton
+            && *of == self.engine.scene
+        {
+            return all.clone();
         }
+        let report = self.engine.predict_nmr_shifts();
+        let all = report.map_or_else(Vec::new, |r| if proton { r.proton_shifts } else { r.carbon_shifts });
+        self.sketch.estimated = Some((self.engine.scene.clone(), proton, all.clone()));
+        all
+    }
+
+    /// Look for the best pairs of signals and atoms.
+    pub fn suggest(&mut self) {
         if self.multiplets.is_empty() {
-            ui.label("There are no signals yet. Analyze the multiplets first.");
-            if main_button(ui, "Analyze whole spectrum").clicked() {
-                self.analyze_all(None);
-            }
-            return;
+            self.analyze_all(None);
         }
-        ui.label(small("Click a signal, then its atoms in the structure at the left. Click an atom again to take it off."));
-        let (mut pick, mut free) = (None, None);
-        egui::Grid::new("assigned").num_columns(4).striped(true).show(ui, |ui| {
-            for name in ["", "ppm", "H", "atoms"] {
-                ui.label(small(name));
-            }
-            ui.end_row();
-            for m in &self.multiplets {
-                let on = self.selected.as_ref() == Some(&m.id);
-                if ui.selectable_label(on, m.label.as_deref().unwrap_or("?")).clicked() {
-                    pick = Some((!on).then(|| m.id.clone()));
+        self.sketch.suggestions = self.engine.auto_assign_nmr();
+        self.predicted = true;
+        self.message = match self.sketch.suggestions.len() {
+            0 => "Nothing fits well enough to propose".into(),
+            n => format!("Found {n} Hungarian auto-assign matches"),
+        };
+    }
+
+    fn accept_all(&mut self) {
+        let all = std::mem::take(&mut self.sketch.suggestions);
+        let slot = self.on_protons().then_some("All");
+        self.act(|e| {
+            let before = e.undo_stack.len();
+            for s in &all {
+                for a in &s.atom_ids {
+                    e.create_assignment_link(a, &s.multiplet_id, slot)?;
                 }
-                ui.label(format!("{:.2}", m.ppm_center));
-                ui.label(m.n_h.map_or_else(String::new, |h| format!("{h:.2}")));
-                ui.horizontal(|ui| {
+            }
+            e.undo_stack.truncate((before + 1).min(e.undo_stack.len()));
+            Ok(())
+        });
+    }
+
+    fn name_atoms(&self, ids: &[String]) -> String {
+        let (g, proton) = (&self.engine.scene, self.on_protons());
+        let ids = ids.iter().filter_map(|a| a.parse().ok());
+        let names: Vec<String> =
+            ids.map(|id| if proton { hydrogen_name(g, id) } else { atom_name(g, id) }).collect();
+        names.join(", ")
+    }
+
+    /// Pairs that were found, to accept one by one or together.
+    pub(crate) fn matches(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            title(ui, &format!("Proposed Matches \u{b7} {} pairs", self.sketch.suggestions.len()));
+            let text = "From shifts estimated with increments: a place to start, not a proof.";
+            ui.label(Face::Regular.text(text, 10.5, theme::GRAY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button(ui, "Accept All", Look::MAIN).clicked() {
+                    self.accept_all();
+                }
+                if button(ui, "Hide Matches", Look::PLAIN).clicked() {
+                    self.sketch.suggestions.clear();
+                }
+            });
+        });
+        let limits = if self.on_protons() { (0.15, 0.4) } else { (1.5, 5.0) };
+        let mut take = None;
+        egui::ScrollArea::vertical().max_height(142.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (i, s) in self.sketch.suggestions.iter().enumerate() {
+                let (rect, r) =
+                    ui.allocate_exact_size(vec2(ui.available_width() - 10.0, 31.0), Sense::hover());
+                let p = ui.painter();
+                p.rect(
+                    rect,
+                    7.0,
+                    Color32::WHITE,
+                    Stroke::new(1.0, if r.contains_pointer() { theme::SELECTION } else { theme::LINE }),
+                    StrokeKind::Inside,
+                );
+                let m = self.multiplets.iter().find(|m| m.id == s.multiplet_id);
+                let m = m.and_then(|m| m.label.as_deref()).unwrap_or("?");
+                let first = format!(
+                    "{} ({})  \u{2194}  {m}",
+                    s.atom_label.split(" (").next().unwrap_or("").trim(),
+                    self.name_atoms(&s.atom_ids)
+                );
+                let left = rect.left_center() + vec2(10.0, 0.0);
+                p.text(left, Align2::LEFT_CENTER, first, Face::MonoBold.size(11.0), theme::TEXT);
+                let off = s.experimental_ppm - s.predicted_ppm;
+                let second = format!(
+                    "\u{3b4} exp {:.2} vs \u{3b4} pred {:.2} (\u{394}\u{3b4} {off:+.2})",
+                    s.experimental_ppm, s.predicted_ppm
+                );
+                p.text(
+                    pos2(rect.center().x, left.y),
+                    Align2::CENTER_CENTER,
+                    second,
+                    Face::Mono.size(11.0),
+                    theme::INK2,
+                );
+                let (word, ink) = match off.abs() {
+                    d if d <= limits.0 => ("High", theme::OK),
+                    d if d <= limits.1 => ("Good", theme::SELECTION),
+                    _ => ("Check", theme::WARNING),
+                };
+                let inside = egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 3.0)));
+                let mut ui = ui.new_child(inside.layout(egui::Layout::right_to_left(egui::Align::Center)));
+                let look =
+                    Look { font: Face::Semibold, size: 10.5, high: 20.0, fill: theme::PANEL, ..Look::PLAIN };
+                if button(&mut ui, "Accept", look).clicked() {
+                    take = Some(i);
+                }
+                theme::badge(&mut ui, word, Face::Semibold.size(10.0), ink, ink);
+            }
+        });
+        if let Some(i) = take {
+            let s = self.sketch.suggestions.remove(i);
+            self.assign(&s.atom_ids, &s.multiplet_id);
+        }
+    }
+
+    /// The table with what belongs to every signal.
+    pub(crate) fn assignments(&mut self, ui: &mut Ui) {
+        let linked =
+            self.multiplets.iter().filter(|m| self.links.iter().any(|l| l.multiplet_id == m.id)).count();
+        ui.horizontal(|ui| {
+            title(ui, &format!("Assignments \u{b7} {linked} linked / {} multiplets", self.multiplets.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(small("Select a multiplet chip or band above, then click an atom on the left."));
+            });
+        });
+        let (mut pick, mut free) = (None, None);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let each = (ui.available_width() / 8.0 - 8.0).max(60.0);
+            egui::Grid::new("assigned").num_columns(8).min_col_width(each).striped(true).show(ui, |ui| {
+                for name in [
+                    "Multiplet",
+                    "\u{3b4} (ppm)",
+                    "Mult.",
+                    "J (Hz)",
+                    "Integral",
+                    "Assigned Atom",
+                    "Provenance",
+                    "",
+                ] {
+                    ui.label(Face::Semibold.text(name, 11.0, theme::GRAY));
+                }
+                ui.end_row();
+                for m in &self.multiplets {
+                    let on = self.selected.as_ref() == Some(&m.id);
+                    if ui.selectable_label(on, m.label.as_deref().unwrap_or("?")).clicked() {
+                        pick = Some((!on).then(|| m.id.clone()));
+                    }
+                    ui.label(format!("{:.2}", m.ppm_center));
+                    ui.label(&m.multiplicity);
+                    let j: Vec<String> = m.j_hz.iter().map(|j| format!("{j:.1}")).collect();
+                    ui.label(j.join(", "));
+                    ui.label(m.n_h.map_or_else(String::new, |h| format!("{h:.2}")));
                     let names = self.assigned(&m.id);
-                    if !names.is_empty() {
-                        ui.label(names);
-                        if ui.small_button("Remove").clicked() {
+                    let origin = self
+                        .links
+                        .iter()
+                        .find(|l| l.multiplet_id == m.id)
+                        .map_or("", |l| l.provenance.as_str());
+                    if names.is_empty() {
+                        ui.label("");
+                        ui.label("");
+                        ui.label("");
+                    } else {
+                        ui.label(Face::Semibold.text(names, 12.0, theme::OK));
+                        ui.label(small(origin));
+                        if button(ui, "Remove", Look::LINK).clicked() {
                             free = Some(m.id.clone());
                         }
                     }
+                    ui.end_row();
+                }
+            });
+            if self.multiplets.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(Face::Regular.text(
+                        "No multiplets yet. Click Auto-Pick Multiplets, pick one, and click its atoms.",
+                        12.0,
+                        theme::GRAY,
+                    ));
                 });
-                ui.end_row();
             }
         });
         if let Some(p) = pick {
             self.selected = p;
         }
         if let Some(m) = free {
-            let ids: Vec<String> = self.links.iter().filter(|l| l.multiplet_id == m).map(|l| l.id.clone()).collect();
+            let ids: Vec<String> =
+                self.links.iter().filter(|l| l.multiplet_id == m).map(|l| l.id.clone()).collect();
             self.act(|e| {
                 let before = e.undo_stack.len();
                 for id in &ids {
@@ -832,60 +1550,6 @@ impl BondSmith {
                 e.undo_stack.truncate((before + 1).min(e.undo_stack.len()));
                 Ok(())
             });
-        }
-
-        heading(ui, "Suggestions");
-        ui.label(small("From shifts that are estimated with increments, and so a place to start, not a proof."));
-        ui.horizontal(|ui| {
-            if ui.button("Suggest").clicked() {
-                self.sketch.suggestions = self.engine.auto_assign_nmr();
-                if self.sketch.suggestions.is_empty() {
-                    self.message = "Nothing fits well enough to suggest".into();
-                }
-            }
-            if !self.sketch.suggestions.is_empty() && main_button(ui, "Accept all").clicked() {
-                let all = std::mem::take(&mut self.sketch.suggestions);
-                let slot = self.on_protons().then_some("All");
-                self.act(|e| {
-                    let before = e.undo_stack.len();
-                    for s in &all {
-                        for a in &s.atom_ids {
-                            e.create_assignment_link(a, &s.multiplet_id, slot)?;
-                        }
-                    }
-                    e.undo_stack.truncate((before + 1).min(e.undo_stack.len()));
-                    Ok(())
-                });
-            }
-        });
-        let mut take = None;
-        if !self.sketch.suggestions.is_empty() {
-            egui::Grid::new("suggested").num_columns(5).striped(true).show(ui, |ui| {
-                for name in ["", "atoms", "found", "estimated", ""] {
-                    ui.label(small(name));
-                }
-                ui.end_row();
-                for (i, s) in self.sketch.suggestions.iter().enumerate() {
-                    let m = self.multiplets.iter().find(|m| m.id == s.multiplet_id);
-                    ui.label(m.and_then(|m| m.label.as_deref()).unwrap_or("?"));
-                    let g = &self.engine.scene;
-                    let ids = s.atom_ids.iter().filter_map(|a| a.parse().ok());
-                    let proton = self.on_protons();
-                    let names: Vec<String> =
-                        ids.map(|id| if proton { hydrogen_name(g, id) } else { atom_name(g, id) }).collect();
-                    ui.label(names.join(", "));
-                    ui.label(format!("{:.2}", s.experimental_ppm));
-                    ui.label(format!("{:.2}", s.predicted_ppm));
-                    if ui.small_button("Accept").clicked() {
-                        take = Some(i);
-                    }
-                    ui.end_row();
-                }
-            });
-        }
-        if let Some(i) = take {
-            let s = self.sketch.suggestions.remove(i);
-            self.assign(&s.atom_ids, &s.multiplet_id);
         }
     }
 }

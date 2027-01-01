@@ -16,6 +16,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = bondsmith_egui::app::BondSmith::new(&cc.egui_ctx);
+            app.remember(cc.storage);
             app.open_paths(&files);
             Ok(Box::new(app))
         }),

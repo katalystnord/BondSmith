@@ -137,10 +137,8 @@ pub fn show(app: &mut BondSmith, ui: &mut Ui) {
     };
     let all = ui.available_rect_before_wrap();
     let r = ui.allocate_rect(all, Sense::click_and_drag());
-    let rect = Rect::from_min_max(
-        all.min + vec2(PROJECTION + 6.0, PROJECTION + 6.0),
-        all.max - vec2(SIDE, AXIS),
-    );
+    let rect =
+        Rect::from_min_max(all.min + vec2(PROJECTION + 6.0, PROJECTION + 6.0), all.max - vec2(SIDE, AXIS));
     let mut f = Frame2 { rect, view: app.view2 };
     wheel(app, ui, &r, &f);
     pointer(app, ui, &r, &f, &s);
@@ -238,7 +236,8 @@ fn pointer(app: &mut BondSmith, ui: &Ui, r: &egui::Response, f: &Frame2, s: &Loa
         && let Some(at) = at
     {
         match top_at(f, s, at) {
-            Some(peak) if s.cross_peaks.iter().any(|p| p.row_f1 == peak.row_f1 && p.col_f2 == peak.col_f2) => {}
+            Some(peak)
+                if s.cross_peaks.iter().any(|p| p.row_f1 == peak.row_f1 && p.col_f2 == peak.col_f2) => {}
             Some(peak) => {
                 app.act2(|e| change_peaks(e, |all| all.push(peak)));
             }
@@ -313,17 +312,35 @@ fn axes(p: &Painter, f: &Frame2, s: &Loaded2DSession) {
         let x = f.at(ppm, v.f1.left).x;
         p.vline(x, f.rect.y_range(), Stroke::new(1.0, theme::LIGHT));
         p.vline(x, y..=y + 5.0, line);
-        p.text(pos2(x, y + 7.0), Align2::CENTER_TOP, format!("{ppm:.*}", t.decimals), font.clone(), theme::TEXT);
+        p.text(
+            pos2(x, y + 7.0),
+            Align2::CENTER_TOP,
+            format!("{ppm:.*}", t.decimals),
+            font.clone(),
+            theme::TEXT,
+        );
     }
     let name = |n: &str, axis| format!("{axis} {} (ppm)", scale::nucleus(n));
-    p.text(pos2(f.rect.center().x, y + 22.0), Align2::CENTER_TOP, name(&s.f2_nucleus, "F2"), font.clone(), theme::GRAY);
+    p.text(
+        pos2(f.rect.center().x, y + 22.0),
+        Align2::CENTER_TOP,
+        name(&s.f2_nucleus, "F2"),
+        font.clone(),
+        theme::GRAY,
+    );
     let t = scale::ticks(v.f1.right, v.f1.left, f64::from(f.rect.height()) / 50.0);
     let x = f.rect.right();
     for &ppm in &t.major {
         let y = f.at(v.f2.left, ppm).y;
         p.hline(f.rect.x_range(), y, Stroke::new(1.0, theme::LIGHT));
         p.hline(x..=x + 5.0, y, line);
-        p.text(pos2(x + 7.0, y), Align2::LEFT_CENTER, format!("{ppm:.*}", t.decimals), font.clone(), theme::TEXT);
+        p.text(
+            pos2(x + 7.0, y),
+            Align2::LEFT_CENTER,
+            format!("{ppm:.*}", t.decimals),
+            font.clone(),
+            theme::TEXT,
+        );
     }
     let galley = p.layout_no_wrap(name(&s.f1_nucleus, "F1"), font, theme::GRAY);
     let at = pos2(x + 38.0, f.rect.center().y + galley.size().x / 2.0);
@@ -399,7 +416,13 @@ fn in_hand(app: &BondSmith, p: &Painter, all: &Painter, f: &Frame2, s: &Loaded2D
     };
     if let (Some(from), Tool::Zoom, false) = (app.contours.from, app.tool, app.contours.pan) {
         let b = Rect::from_two_pos(from, at);
-        p.rect(b, 0.0, theme::PRIMARY.gamma_multiply(0.12), Stroke::new(1.0, theme::PRIMARY), StrokeKind::Inside);
+        p.rect(
+            b,
+            0.0,
+            theme::SELECTION.gamma_multiply(0.12),
+            Stroke::new(1.0, theme::SELECTION),
+            StrokeKind::Inside,
+        );
     }
     let line = Stroke::new(1.0, theme::LINE);
     p.vline(at.x, f.rect.y_range(), line);

@@ -47,7 +47,11 @@ impl BondSmith {
     }
 
     /// Do this with the engine beside the window, after what was asked before.
-    pub fn work(&mut self, what: impl Into<String>, job: impl FnOnce(&mut EngineCore) -> Done + Send + 'static) {
+    pub fn work(
+        &mut self,
+        what: impl Into<String>,
+        job: impl FnOnce(&mut EngineCore) -> Done + Send + 'static,
+    ) {
         self.work.waiting.push_back((what.into(), Box::new(job)));
         self.collect(SHORT);
     }

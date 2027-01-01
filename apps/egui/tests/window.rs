@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use bondsmith_egui::app::{BondSmith, Tool};
+use bondsmith_egui::app::{BondSmith, Leaving, Mode, Tool};
+use bondsmith_egui::shell::Do;
 use bondsmith_egui::view1d::Frame;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
@@ -125,8 +126,19 @@ fn drag(h: &mut Window, from: Pos2, to: Pos2) {
 }
 
 fn push(h: &mut Window, label: &str) {
-    // A tool can have the name of a panel; the toolbar comes first.
-    h.get_all_by_label(label).next().expect(label).click();
+    // A heading can have the name of a tool.
+    let button = |n: &egui_kittest::Node| n.accesskit_node().role() != egui::accesskit::Role::Label;
+    h.get_all_by_label(label).find(button).expect(label).click();
+    h.run_steps(3);
+}
+
+fn undo(h: &mut Window) {
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+}
+
+fn redo(h: &mut Window) {
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     h.run_steps(3);
 }
 
@@ -142,10 +154,14 @@ fn at(h: &Window, ppm: f64, height: f32) -> Pos2 {
 
 #[test]
 fn first_window_tells_what_to_do() {
-    let h = window();
-    h.get_by_label("Drop a spectrum here");
-    h.get_by_label("Open Folder...");
+    let mut h = window();
+    h.get_by_label("What are you working on today?");
+    h.get_by_label("Import NMR Folder...");
     // Tools are for a spectrum.
+    assert!(h.query_by_label("Phase").is_none());
+    h.state_mut().go(Mode::Spectra);
+    h.run_steps(3);
+    h.get_by_label("Import 1D or 2D NMR Spectra");
     assert!(h.query_by_label("Phase").is_none());
 }
 
@@ -175,7 +191,7 @@ fn dragging_zooms_and_back_goes_back() {
 #[test]
 fn a_clicked_peak_does_not_depend_on_the_zoom() {
     let mut h = opened();
-    push(&mut h, "Peaks");
+    push(&mut h, "Manual Peak");
     // The reference substance at 0 ppm.
     let p = at(&h, 0.0, 0.5);
     click(&mut h, p + vec2(3.0, 0.0));
@@ -202,7 +218,8 @@ fn a_box_takes_the_peaks_above_its_lower_edge() {
     h.state_mut().take(Tool::Peaks);
     h.run_steps(2);
     let f = frame(&h);
-    let (a, b) = (pos2(f.x(7.6), f.rect.top() + 60.0), pos2(f.x(7.2), f.rect.center().y - 100.0));
+    let (a, b) =
+        (pos2(f.x(7.6), f.rect.top() + 60.0), pos2(f.x(7.2), f.rect.bottom() - 0.3 * f.rect.height()));
     drag(&mut h, a, b);
     let floor = frame(&h).value(b.y);
     let peaks = &h.state().peaks;
@@ -223,8 +240,8 @@ fn phase_follows_the_hand_and_undo_takes_it_back() {
     drag_with(&mut h, from, from + vec2(0.0, 40.0), PointerButton::Secondary);
     let then = bondsmith_egui::view1d::phase_now(h.state());
     assert!((then.1 - now.1 + 24.0).abs() < 0.5 && (then.0 - now.0).abs() < 1e-6, "{then:?}");
-    push(&mut h, "Undo");
-    push(&mut h, "Undo");
+    undo(&mut h);
+    undo(&mut h);
     let back = bondsmith_egui::view1d::phase_now(h.state());
     assert!((back.0 - before.0).abs() < 1e-6 && (back.1 - before.1).abs() < 1e-6, "{back:?}");
 }
@@ -232,7 +249,7 @@ fn phase_follows_the_hand_and_undo_takes_it_back() {
 #[test]
 fn integrals_are_made_changed_and_set_by_hand() {
     let mut h = opened();
-    push(&mut h, "Integrals");
+    push(&mut h, "Integrate");
     let (a, b) = (at(&h, 7.6, 0.6), at(&h, 7.1, 0.6));
     drag(&mut h, a, b);
     let (a, b) = (at(&h, 0.1, 0.6), at(&h, -0.1, 0.6));
@@ -263,12 +280,12 @@ fn integrals_are_made_changed_and_set_by_hand() {
 #[test]
 fn a_dragged_multiplet_is_one_step_to_undo() {
     let mut h = opened();
-    push(&mut h, "Multiplets");
+    push(&mut h, "Multiplet");
     let (a, b) = (at(&h, 5.35, 0.6), at(&h, 5.15, 0.6));
     drag(&mut h, a, b);
     assert_eq!(h.state().multiplets.len(), 1);
     assert_eq!(h.state().selected.as_ref(), Some(&h.state().multiplets[0].id));
-    push(&mut h, "Undo");
+    undo(&mut h);
     assert!(h.state().multiplets.is_empty());
 }
 
@@ -276,7 +293,7 @@ fn a_dragged_multiplet_is_one_step_to_undo() {
 fn referencing_moves_the_spectrum_and_the_view() {
     let mut h = opened();
     let before = h.state().tallest;
-    push(&mut h, "Reference");
+    push(&mut h, "Ref");
     let p = at(&h, 0.0, 0.5);
     click(&mut h, p);
     for c in "1.5".chars() {
@@ -344,7 +361,7 @@ fn a_2d_spectrum_keeps_its_phase_and_peaks_in_a_study() {
     assert_eq!(h.state().error, None);
     assert!(h.state().two);
     // The peak, at 5 + 2 ppm and 20 ppm.
-    push(&mut h, "Peaks");
+    push(&mut h, "Manual Peak");
     let p = h.state().contours.frame.unwrap().at(7.0, 20.0);
     click(&mut h, p + vec2(3.0, 2.0));
     let peaks = h.state_mut().session2().unwrap().cross_peaks.clone();
@@ -376,6 +393,23 @@ fn a_2d_spectrum_keeps_its_phase_and_peaks_in_a_study() {
 }
 
 #[test]
+fn a_key_shows_the_whole_2d_spectrum() {
+    let folder = Folder::new("whole2");
+    write_2d(&folder.0.join("7"));
+    let mut h = window();
+    h.state_mut().open_path(&folder.0.join("7"));
+    h.state_mut().finish();
+    h.run_steps(3);
+    let whole = h.state().view2;
+    let f = h.state().contours.frame.unwrap();
+    drag(&mut h, f.at(8.0, 30.0), f.at(6.0, 10.0));
+    assert_ne!(h.state().view2, whole);
+    h.key_press(Key::F);
+    h.run_steps(3);
+    assert_eq!(h.state().view2, whole);
+}
+
+#[test]
 fn undo_in_2d() {
     let folder = Folder::new("undo");
     write_2d(&folder.0.join("7"));
@@ -383,12 +417,12 @@ fn undo_in_2d() {
     h.state_mut().open_path(&folder.0.join("7"));
     h.state_mut().finish();
     h.run_steps(3);
-    push(&mut h, "Peaks");
+    push(&mut h, "Manual Peak");
     let p = h.state().contours.frame.unwrap().at(7.0, 20.0);
     click(&mut h, p);
-    push(&mut h, "Undo");
+    undo(&mut h);
     assert!(h.state_mut().session2().unwrap().cross_peaks.is_empty());
-    push(&mut h, "Redo");
+    redo(&mut h);
     assert_eq!(h.state_mut().session2().unwrap().cross_peaks.len(), 1);
     click_with(&mut h, p, PointerButton::Secondary);
     assert!(h.state_mut().session2().unwrap().cross_peaks.is_empty());
@@ -418,9 +452,7 @@ fn the_window_answers_while_work_is_done() {
     h.run_steps(3);
     let (release, wait) = std::sync::mpsc::channel::<()>();
     let before = h.state_mut().session2().unwrap().recipe.f2_ph0_deg;
-    h.state_mut().work2("Thinking", move |_| {
-        wait.recv().map_err(|e| e.to_string())
-    });
+    h.state_mut().work2("Thinking", move |_| wait.recv().map_err(|e| e.to_string()));
     assert!(h.state().working().is_some());
     h.run_steps(3);
     assert!(h.query_by_label("Thinking...").is_some());
@@ -431,7 +463,7 @@ fn the_window_answers_while_work_is_done() {
     drag(&mut h, a, b);
     assert_ne!(h.state().view2, whole);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-    assert!(h.get_by_label("Phase automatically").accesskit_node().is_disabled());
+    assert!(h.get_by_label("Auto-Phase").accesskit_node().is_disabled());
     // What is asked for meanwhile is not done behind your back.
     let request = bondsmith_engine::v05_dto::Process2DSpectrumRequestDto {
         f2_ph0_deg: Some(before + 20.0),
@@ -472,13 +504,13 @@ fn a_2d_spectrum_is_phased_by_its_peaks() {
     h.state_mut().reprocess2(&request);
     h.state_mut().finish();
     h.run_steps(2);
-    push(&mut h, "Phase automatically");
+    push(&mut h, "Auto-Phase");
     h.state_mut().finish();
     let now = h.state_mut().session2().unwrap().recipe.clone();
     assert!(nmr_dsp::angle_diff_deg(now.f2_ph0_deg, good.f2_ph0_deg).abs() < 4.0, "{now:?}");
     assert!((now.f1_ph0_deg - good.f1_ph0_deg).abs() < 4.0, "{now:?}");
     // Both axes were one step.
-    push(&mut h, "Undo");
+    undo(&mut h);
     let back = h.state_mut().session2().unwrap().recipe.clone();
     assert!((back.f1_ph0_deg - good.f1_ph0_deg + 40.0).abs() < 1e-9);
 }
@@ -486,12 +518,12 @@ fn a_2d_spectrum_is_phased_by_its_peaks() {
 #[test]
 fn the_first_integral_is_one_however_it_was_made() {
     let mut h = opened();
-    push(&mut h, "Multiplets");
-    push(&mut h, "Analyze whole spectrum");
+    push(&mut h, "Multiplet");
+    push(&mut h, "Auto-Pick");
     let first = h.state().multiplets[0].clone();
     assert!(h.state().multiplets.iter().all(|m| m.ppm_center <= first.ppm_center));
     assert!((first.n_h.unwrap() - 1.0).abs() < 1e-9);
-    push(&mut h, "Undo");
+    undo(&mut h);
     assert!(h.state().multiplets.is_empty());
     // With the number of protons known, they add up to it.
     h.state_mut().analyze_all(Some(20.0));
@@ -512,7 +544,8 @@ fn formula(h: &Window) -> String {
 #[test]
 fn a_structure_is_drawn_with_the_mouse() {
     let mut h = window();
-    push(&mut h, "Draw a Structure");
+    push(&mut h, "Draw");
+    push(&mut h, "Rings");
     push(&mut h, "Benzene");
     let middle = h.state().sketch.frame.unwrap().rect.center();
     click(&mut h, middle);
@@ -521,13 +554,15 @@ fn a_structure_is_drawn_with_the_mouse() {
     let p = atom(&h, 0);
     click(&mut h, p);
     assert_eq!(formula(&h), "C7H8");
+    push(&mut h, "Text / Atom");
     push(&mut h, "O");
     let p = atom(&h, 6);
     click(&mut h, p);
     assert_eq!(formula(&h), "C6H6O");
     // Dragging from one atom to another joins them, and a click goes on to the next order.
-    push(&mut h, "Undo");
+    undo(&mut h);
     assert_eq!(formula(&h), "C7H8");
+    push(&mut h, "Bond");
     push(&mut h, "Double");
     let p = atom(&h, 6);
     drag(&mut h, p, p + vec2(40.0, 0.0));
@@ -546,8 +581,9 @@ fn a_structure_is_drawn_with_the_mouse() {
 #[test]
 fn moving_an_atom_keeps_it_under_the_pointer() {
     let mut h = window();
-    push(&mut h, "Draw a Structure");
-    push(&mut h, "Cyclohexane");
+    push(&mut h, "Draw");
+    push(&mut h, "Rings");
+    push(&mut h, "C6");
     let middle = h.state().sketch.frame.unwrap().rect.center();
     click(&mut h, middle);
     push(&mut h, "Move");
@@ -584,11 +620,13 @@ fn signals_are_assigned_by_clicking_atoms_and_saved() {
     let mut h = opened();
     h.state_mut().sketch.typed = "CCO".into();
     h.state_mut().draw_typed();
-    push(&mut h, "Multiplets");
+    push(&mut h, "Multiplet");
     let (a, b) = (at(&h, 5.35, 0.6), at(&h, 5.15, 0.6));
     drag(&mut h, a, b);
     let m = h.state().multiplets[0].id.clone();
     assert_eq!(h.state().selected.as_ref(), Some(&m));
+    push(&mut h, "Assign");
+    assert_eq!(h.state().mode, Mode::Assign);
     let on_picture = |h: &Window, i: usize| {
         let g = &h.state().engine.scene;
         h.state().sketch.picture.unwrap().at(bondsmith_egui::structure::place(g, g.atoms[i].id).unwrap())
@@ -601,7 +639,7 @@ fn signals_are_assigned_by_clicking_atoms_and_saved() {
     assert_eq!(h.state().assigned(&m), "H1, H2");
     click(&mut h, p);
     assert_eq!(h.state().assigned(&m), "H2");
-    push(&mut h, "Undo");
+    undo(&mut h);
     assert_eq!(h.state().assigned(&m), "H1, H2");
 
     let file = folder.0.join("one.chemz");
@@ -636,7 +674,7 @@ fn a_structure_alone_is_saved_and_exported() {
         h.state_mut().finish();
         h.run_steps(3);
         assert_eq!(h.state().error, None);
-        assert!(h.state().drawing);
+        assert_eq!(h.state().mode, Mode::Draw);
         assert_eq!(formula(&h), "C9H8O4");
     }
 }
@@ -798,4 +836,233 @@ fn runs_with_the_same_name_stay_apart_and_come_back_with_the_study() {
         assert_eq!(h.state().error, None);
         assert!(h.state().run().is_some(), "{id}");
     }
+}
+
+#[test]
+fn keys_lead_to_every_workspace_and_home_leads_back() {
+    let mut h = window();
+    for (key, mode) in [(Key::Num2, Mode::Spectra), (Key::Num3, Mode::Assign), (Key::Num1, Mode::Draw)] {
+        h.key_press_modifiers(Modifiers::COMMAND, key);
+        h.run_steps(2);
+        assert_eq!(h.state().mode, mode);
+    }
+    h.state_mut().go(Mode::Assign);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::H);
+    h.run_steps(2);
+    assert_eq!(h.state().mode, Mode::Home);
+    push(&mut h, "Blank Canvas");
+    assert_eq!(h.state().mode, Mode::Assign);
+}
+
+#[test]
+fn examples_open_beside_what_is_there() {
+    let mut h = opened();
+    let (first, id) = (h.state().study_name(), h.state().engine.active_file_id());
+    for (example, mode) in [
+        ("suzuki_scheme", Mode::Draw),
+        ("paclitaxel_plate", Mode::Draw),
+        ("phenylacetaldehyde_nmr", Mode::Spectra),
+        ("ibuprofen_stereo", Mode::Draw),
+    ] {
+        h.state_mut().open_example(example);
+        h.state_mut().finish();
+        h.run_steps(3);
+        assert_eq!(h.state().error, None, "{example}");
+        assert_eq!(h.state().mode, mode, "{example}");
+        assert!(h.state().has_structure(), "{example}");
+    }
+    assert_eq!(h.state().files.len(), 5);
+    h.state_mut().pick_study(id);
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().study_name(), first);
+    assert_eq!(h.state().spectra.len(), 1);
+    assert!(h.state().one.is_some());
+}
+
+#[test]
+fn compounds_are_made_named_copied_and_removed() {
+    let mut h = window();
+    h.state_mut().go(Mode::Draw);
+    h.run_steps(2);
+    push(&mut h, "Aspirin");
+    assert_eq!(formula(&h), "C9H8O4");
+    push(&mut h, "Caffeine");
+    assert_eq!(formula(&h), "C8H10N4O2");
+    let n = h.state().compounds.len();
+    let aspirin = h.state().compounds.iter().find(|c| c.label == "Aspirin").unwrap().id.clone();
+    h.state_mut().pick_compound(&aspirin);
+    h.run_steps(2);
+    assert_eq!(formula(&h), "C9H8O4");
+    push(&mut h, "Duplicate Compound");
+    assert_eq!(h.state().compounds.len(), n + 1);
+    push(&mut h, "Remove Compound");
+    assert_eq!(h.state().compounds.len(), n);
+    undo(&mut h);
+    assert_eq!(h.state().error, None);
+}
+
+#[test]
+fn a_spectrum_stays_with_its_compound() {
+    let mut h = opened();
+    let (spectrum, first) = (h.state().current.clone(), h.state().engine.active_compound_id().to_owned());
+    h.state_mut().zoom_to(8.0, 7.0);
+    let view = h.state().view1;
+    h.state_mut().new_compound();
+    h.run_steps(3);
+    assert!(h.state().current.is_none() && h.state().spectra.is_empty());
+    h.state_mut().pick_compound(&first);
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().current, spectrum);
+    assert_eq!(h.state().view1, view, "it is as it was left");
+}
+
+#[test]
+fn closing_a_study_with_changes_asks_first() {
+    let mut h = opened();
+    assert!(h.state().files[0].dirty);
+    push(&mut h, "Close Study");
+    let id = h.state().engine.active_file_id();
+    assert_eq!(h.state().leaving, Some(Leaving::Study(id)));
+    push(&mut h, "Cancel");
+    assert_eq!(h.state().leaving, None);
+    assert_eq!(h.state().spectra.len(), 1);
+}
+
+#[test]
+fn all_commands_are_found_by_typing() {
+    let mut h = opened();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(3);
+    h.event(Event::Text("assign".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().mode, Mode::Assign);
+}
+
+#[test]
+fn a_name_is_inserted_from_anywhere() {
+    let mut h = window();
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+    h.run_steps(3);
+    h.event(Event::Text("CCO".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!((h.state().mode, formula(&h).as_str()), (Mode::Draw, "C2H6O"), "{:?}", h.state().error);
+}
+
+#[test]
+fn typed_commands_process_the_spectrum() {
+    let mut h = opened();
+    h.state_mut().command_line("lb 1.5; efp");
+    h.state_mut().finish();
+    h.run_steps(2);
+    assert_eq!(h.state().error, None);
+    assert!((h.state().one.as_ref().unwrap().lb_hz - 1.5).abs() < 1e-9);
+    undo(&mut h);
+    assert!((h.state().one.as_ref().unwrap().lb_hz - 1.5).abs() > 0.1);
+    h.state_mut().command_line("nonsense");
+    h.run_steps(2);
+    assert!(h.state().error.is_some());
+}
+
+#[test]
+fn proposed_pairs_are_accepted_in_one_step() {
+    let mut h = window();
+    h.state_mut().open_example("phenylacetaldehyde_nmr");
+    h.state_mut().finish();
+    h.state_mut().go(Mode::Assign);
+    h.run_steps(3);
+    push(&mut h, "Auto-Assign (Hungarian)");
+    h.state_mut().finish();
+    h.run_steps(3);
+    let n = h.state().sketch.suggestions.len();
+    assert!(n > 0, "{}", h.state().message);
+    let before = h.state().links.len();
+    push(&mut h, "Accept All");
+    assert!(h.state().links.len() > before && h.state().sketch.suggestions.is_empty());
+    undo(&mut h);
+    assert_eq!(h.state().links.len(), before);
+}
+
+#[test]
+fn a_band_is_armed_by_a_click_in_assign() {
+    let mut h = opened();
+    h.state_mut().analyze_all(None);
+    h.state_mut().selected = None;
+    h.state_mut().go(Mode::Assign);
+    h.run_steps(3);
+    let m = h.state().multiplets[0].clone();
+    h.state_mut().zoom_to(m.ppm_high + 0.1, m.ppm_low - 0.1);
+    h.run_steps(3);
+    let p = at(&h, m.ppm_center, 0.3);
+    click(&mut h, p);
+    assert_eq!(h.state().selected, Some(m.id));
+}
+
+#[test]
+fn arrows_and_captions_are_drawn_and_removed() {
+    let mut h = window();
+    push(&mut h, "Draw");
+    push(&mut h, "Arrows");
+    let middle = h.state().sketch.frame.unwrap().rect.center();
+    drag(&mut h, middle, middle + vec2(120.0, 2.0));
+    assert_eq!(h.state().engine.scene.arrows.len(), 1, "{:?}", h.state().error);
+    push(&mut h, "Stamps");
+    click(&mut h, middle - vec2(150.0, 0.0));
+    assert_eq!(h.state().engine.scene.stamps.len(), 1);
+    push(&mut h, "Text / Atom");
+    h.state_mut().sketch.label = "reflux".into();
+    push(&mut h, "Caption");
+    click(&mut h, middle + vec2(0.0, 150.0));
+    assert_eq!(h.state().engine.scene.text_boxes.len(), 1);
+    undo(&mut h);
+    assert!(h.state().engine.scene.text_boxes.is_empty());
+    push(&mut h, "Eraser");
+    let g = h.state().engine.scene.arrows[0].clone();
+    let b = bondsmith_engine::scheme_ops::arrow_bbox(&g);
+    #[allow(clippy::cast_possible_truncation)]
+    let at = pos2(((b.min_x + b.max_x) / 2.0) as f32, -((b.min_y + b.max_y) / 2.0) as f32);
+    let at = h.state().sketch.frame.unwrap().at(at);
+    click(&mut h, at);
+    assert!(h.state().engine.scene.arrows.is_empty());
+}
+
+#[test]
+fn no_two_commands_have_the_same_key() {
+    let mut all: Vec<String> = Do::ALL.iter().map(|d| d.keys()).filter(|k| !k.is_empty()).collect();
+    all.extend(Tool::ONE.iter().map(|t| t.key().name().to_owned()));
+    let n = all.len();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), n);
+}
+
+#[test]
+fn a_long_title_does_not_widen_the_inspector() {
+    let mut h = window();
+    for name in ["bmse000001_1H", "bmse000001_13C"] {
+        h.state_mut().open_path(&sample(name));
+    }
+    h.state_mut().finish();
+    h.run_steps(5);
+    let width = frame(&h).rect.width();
+    h.run_steps(20);
+    assert!((frame(&h).rect.width() - width).abs() < 1.0);
+    // 1360, less the compounds, the inspector, and the margins.
+    assert!(width > 800.0, "{width}");
+}
+
+#[test]
+fn no_tool_stays_in_hand_unseen() {
+    let mut h = opened();
+    push(&mut h, "Integrate");
+    push(&mut h, "Assign");
+    assert_eq!(h.state().tool, Tool::Zoom);
+    h.key_press(Key::P);
+    h.run_steps(2);
+    assert_eq!(h.state().tool, Tool::Zoom);
 }

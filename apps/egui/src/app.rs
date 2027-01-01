@@ -7,8 +7,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use bondsmith_engine::EngineCore;
 use bondsmith_engine::backend::{
-    AssignmentLinkDto, CompoundSpectrumSummaryDto, ManualPeakDto, MultipletDto, SpectraLoadedDto,
-    SpectrumExportAdvancedOptions, SpectrumOverlayInputDto, Study1DTraceDto, UpdateRecipeRequest,
+    AssignmentLinkDto, CompoundSpectrumSummaryDto, CompoundSummaryDto, ManualPeakDto, MultipletDto,
+    SpectraLoadedDto, SpectrumExportAdvancedOptions, SpectrumOverlayInputDto, Study1DTraceDto, StudyFileDto,
+    UpdateRecipeRequest,
 };
 use bondsmith_engine::v05_dto::{
     CrossPeak2DDto, DeconvResultDto, DiscoveredNmrExperimentDto, Export2DFigureRequestDto,
@@ -17,7 +18,8 @@ use bondsmith_engine::v05_dto::{
 use bondsmith_engine::v05_engine::{
     Loaded2DSession, nmr_export_2d_figure_impl, nmr_process_2d_spectrum_impl,
 };
-use egui::{Context, Key, KeyboardShortcut, Modifiers, RichText, Ui};
+use bondsmith_engine::v12_ops::{SpectroscopyCliResultDto, exec_spectroscopy_cli};
+use egui::{Context, Key, Modifiers, Ui, vec2};
 use nmr_dsp::contour2d::TilePyramid2D;
 use nmr_dsp::impurities::ImpurityMatch;
 use nmr_dsp::pipeline2d::{DspRecipe2D, Processed2D};
@@ -27,6 +29,22 @@ use crate::scale::Span;
 use crate::theme;
 use crate::view1d::{self, View1};
 use crate::view2d::{self, View2};
+
+/// The workspaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Home,
+    Draw,
+    Spectra,
+    Assign,
+}
+
+/// What is about to be closed with changes that are not saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    Window,
+    Study(u32),
+}
 
 /// What dragging and clicking in the spectrum does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,15 +79,15 @@ impl Tool {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::Zoom => "Zoom",
+            Self::Zoom => "Box Zoom",
             Self::Pan => "Pan",
             Self::Phase => "Phase",
             Self::Baseline => "Baseline",
-            Self::Reference => "Reference",
-            Self::Peaks => "Peaks",
-            Self::Integrals => "Integrals",
-            Self::Multiplets => "Multiplets",
-            Self::Fit => "Fit lines",
+            Self::Reference => "Ref",
+            Self::Peaks => "Manual Peak",
+            Self::Integrals => "Integrate",
+            Self::Multiplets => "Multiplet",
+            Self::Fit => "Fit Lines",
             Self::Measure => "Measure",
         }
     }
@@ -84,8 +102,8 @@ impl Tool {
             Self::Reference => Key::R,
             Self::Peaks => Key::K,
             Self::Integrals => Key::I,
-            Self::Multiplets => Key::M,
-            Self::Fit => Key::F,
+            Self::Multiplets => Key::J,
+            Self::Fit => Key::T,
             Self::Measure => Key::D,
         }
     }
@@ -94,16 +112,30 @@ impl Tool {
     #[must_use]
     pub fn hint(self, two: bool) -> &'static str {
         match (self, two) {
-            (Self::Zoom, false) => "Drag across a range to zoom in. Double-click for the whole spectrum. Wheel: height. Ctrl+wheel: width.",
-            (Self::Zoom, true) => "Drag a box to zoom in. Double-click for the whole spectrum. Wheel: contour level. Ctrl+wheel: zoom.",
+            (Self::Zoom, false) => {
+                "Drag across a range to zoom in. Double-click for the whole spectrum. Wheel: height. Ctrl+wheel: width."
+            }
+            (Self::Zoom, true) => {
+                "Drag a box to zoom in. Double-click for the whole spectrum. Wheel: contour level. Ctrl+wheel: zoom."
+            }
             (Self::Pan, _) => "Drag to move the spectrum.",
-            (Self::Phase, _) => "Drag up or down: zero order. Drag with the right button: first order. Drag the dashed line to move the pivot.",
-            (Self::Baseline, _) => "Click where there is no signal to add a point; two or more make the baseline. Drag to move, right-click to remove.",
+            (Self::Phase, _) => {
+                "Drag up or down: zero order. Drag with the right button: first order. Drag the dashed line to move the pivot."
+            }
+            (Self::Baseline, _) => {
+                "Click where there is no signal to add a point; two or more make the baseline. Drag to move, right-click to remove."
+            }
             (Self::Reference, _) => "Click the peak whose shift you know.",
-            (Self::Peaks, false) => "Click a peak to label it. Drag a box: every peak in it that is taller than its lower edge. Right-click a label to remove it.",
+            (Self::Peaks, false) => {
+                "Click a peak to label it. Drag a box: every peak in it that is taller than its lower edge. Right-click a label to remove it."
+            }
             (Self::Peaks, true) => "Click a cross peak to label it. Right-click a label to remove it.",
-            (Self::Integrals, _) => "Drag across a signal to integrate it. Drag an edge to change it. Click a value to set it. Right-click to remove.",
-            (Self::Multiplets, _) => "Drag across a signal to analyze it. Click its label to edit it. Right-click to remove.",
+            (Self::Integrals, _) => {
+                "Drag across a signal to integrate it. Drag an edge to change it. Click a value to set it. Right-click to remove."
+            }
+            (Self::Multiplets, _) => {
+                "Drag across a signal to analyze it. Click its label to edit it. Right-click to remove."
+            }
             (Self::Fit, _) => "Drag across overlapping peaks to fit a line to each of them.",
             (Self::Measure, _) => "Drag from one peak to another for the distance in ppm and Hz.",
         }
@@ -159,10 +191,19 @@ impl State2 {
     }
 }
 
+/// What the window keeps of a study that is open but not active.
+#[derive(Default)]
+struct Parked {
+    looked: BTreeMap<String, Looked>,
+    kept: BTreeMap<String, Arc<Loaded2DSession>>,
+    runs: BTreeMap<String, crate::lcms::Run>,
+    undo2: Vec<(String, State2)>,
+    redo2: Vec<(String, State2)>,
+}
+
 pub struct BondSmith {
     pub engine: EngineCore,
     pub tool: Tool,
-    pub tab: Tab,
     pub forms: Forms,
     pub spectra: Vec<CompoundSpectrumSummaryDto>,
     /// Id of the spectrum on screen.
@@ -171,8 +212,29 @@ pub struct BondSmith {
     /// It is an LC-MS run.
     pub lcms: bool,
     pub ms: crate::lcms::Ms,
-    /// The structure is on screen, not a spectrum.
-    pub drawing: bool,
+    pub mode: Mode,
+    /// Where to go back to from Home.
+    pub before_home: Mode,
+    /// Home shows only the examples.
+    pub gallery: bool,
+    pub start_at_home: bool,
+    pub show_tree: bool,
+    pub show_inspector: bool,
+    /// All open studies, and the compounds of the one that is active.
+    pub files: Vec<StudyFileDto>,
+    pub compounds: Vec<CompoundSummaryDto>,
+    file: u32,
+    parked: crate::shell::Kept<Parked>,
+    /// The compound whose name is being typed, and the name.
+    pub(crate) renaming: Option<(String, String, bool)>,
+    pub(crate) palette: Option<crate::shell::Typing>,
+    pub(crate) inserting: Option<crate::shell::Typing>,
+    pub(crate) command: String,
+    pub(crate) to_command: bool,
+    /// The part of the inspector to bring into view.
+    pub scroll_to: Option<Tab>,
+    /// Estimated shifts are shown in Assign.
+    pub predicted: bool,
     pub sketch: crate::structure::Sketch,
     /// Which atoms make which signal of this spectrum.
     pub links: Vec<AssignmentLinkDto>,
@@ -202,7 +264,7 @@ pub struct BondSmith {
     pub choice: Option<Choice>,
     pub message: String,
     pub error: Option<String>,
-    pub leaving: bool,
+    pub leaving: Option<Leaving>,
     close_now: bool,
     /// Close as soon as what is being done is done.
     close_after: bool,
@@ -227,17 +289,32 @@ impl BondSmith {
         // The engine starts with a sample molecule.
         engine.new_empty_study();
         let (send, picked) = channel();
-        Self {
+        let mut app = Self {
             engine,
             tool: Tool::Zoom,
-            tab: Tab::Process,
             forms: Forms::default(),
             spectra: Vec::new(),
             current: None,
             two: false,
             lcms: false,
             ms: crate::lcms::Ms::default(),
-            drawing: false,
+            mode: Mode::Home,
+            before_home: Mode::Draw,
+            gallery: false,
+            start_at_home: true,
+            show_tree: true,
+            show_inspector: true,
+            files: Vec::new(),
+            compounds: Vec::new(),
+            file: 1,
+            parked: BTreeMap::new(),
+            renaming: None,
+            palette: None,
+            inserting: None,
+            command: String::new(),
+            to_command: false,
+            scroll_to: None,
+            predicted: false,
             sketch: crate::structure::Sketch::default(),
             links: Vec::new(),
             one: None,
@@ -262,7 +339,7 @@ impl BondSmith {
             choice: None,
             message: String::new(),
             error: None,
-            leaving: false,
+            leaving: None,
             close_now: false,
             close_after: false,
             work: crate::work::Work::default(),
@@ -270,7 +347,9 @@ impl BondSmith {
             send,
             picked,
             title: String::new(),
-        }
+        };
+        app.refresh();
+        app
     }
 
     // ---- Opening and saving -------------------------------------------------------------------
@@ -287,19 +366,23 @@ impl BondSmith {
         let path = &path.canonicalize().unwrap_or_else(|_| path.to_owned());
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("chemz")) {
             let path = path.clone();
+            self.keep_look();
             self.work(format!("Opening {}", file_name(&path)), move |engine| {
-                let result = engine.open_document(&path).map(|_| ());
+                // Beside what is open, so that nothing of that is lost.
+                let result = engine.open_in_new_file(|e| {
+                    e.open_document(&path)?;
+                    e.mark_clean();
+                    Ok(())
+                });
                 Box::new(move |app| match result {
                     Err(e) => app.error = Some(format!("{} could not be opened: {e}", path.display())),
                     Ok(()) => {
-                        app.forget();
+                        app.current = None;
+                        app.sketch.fresh();
                         app.message = format!("Opened {}", path.display());
-                        app.reload_list();
-                        app.drawing = app.spectra.is_empty();
-                        if let Some(id) = app.spectra.first().map(|s| s.id.clone()) {
-                            app.select(&id);
-                        }
-                        app.engine.mark_clean();
+                        app.refresh();
+                        app.mode = if app.spectra.is_empty() { Mode::Draw } else { Mode::Spectra };
+                        app.show_any();
                     }
                 })
             });
@@ -358,29 +441,6 @@ impl BondSmith {
         });
     }
 
-    /// Nothing of an earlier study is left.
-    fn forget(&mut self) {
-        self.spectra.clear();
-        self.current = None;
-        self.one = None;
-        self.two = false;
-        self.lcms = false;
-        self.ms = crate::lcms::Ms::default();
-        self.drawing = false;
-        self.sketch.fresh();
-        self.links.clear();
-        self.looked.clear();
-        self.earlier.clear();
-        self.kept.clear();
-        self.undo2.clear();
-        self.redo2.clear();
-        self.shown.clear();
-        self.traces.clear();
-        self.fit = None;
-        self.impurities.clear();
-        self.selected = None;
-    }
-
     pub fn save_to(&mut self, path: &Path) {
         self.keep_look();
         let path = if path.extension().is_some() { path.to_owned() } else { path.with_extension("chemz") };
@@ -393,6 +453,7 @@ impl BondSmith {
             }
             Box::new(move |app| match result {
                 Ok(_) => {
+                    app.refresh();
                     app.message = format!("Saved {}", path.display());
                     if !left_out.is_empty() {
                         app.error = Some(format!(
@@ -428,18 +489,19 @@ impl BondSmith {
         });
     }
 
-    fn save(&mut self, ctx: &Context, elsewhere: bool) {
+    pub(crate) fn save(&mut self, ctx: &Context, elsewhere: bool) {
         if let (Some(path), false) = (self.engine.document_path.clone(), elsewhere) {
             self.save_to(&path);
             return;
         }
-        self.ask(ctx, || {
+        let name = self.study_name();
+        self.ask(ctx, move || {
             let dialog = rfd::FileDialog::new().add_filter("BondSmith study", &["chemz"]);
-            dialog.set_file_name("spectra.chemz").save_file().map(Picked::Save)
+            dialog.set_file_name(name).save_file().map(Picked::Save)
         });
     }
 
-    fn ask_figure(&self, ctx: &Context) {
+    pub(crate) fn ask_figure(&self, ctx: &Context) {
         let name = self.name().replace(['/', '\\'], "_");
         self.ask(ctx, move || {
             let dialog = rfd::FileDialog::new();
@@ -531,12 +593,29 @@ impl BondSmith {
     }
 
     pub(crate) fn reload_list(&mut self) {
+        let file = self.engine.active_file_id();
+        if file != self.file {
+            let other = self.parked.remove(&file).unwrap_or_default();
+            let mine = Parked {
+                looked: std::mem::replace(&mut self.looked, other.looked),
+                kept: std::mem::replace(&mut self.kept, other.kept),
+                runs: std::mem::replace(&mut self.ms.runs, other.runs),
+                undo2: std::mem::replace(&mut self.undo2, other.undo2),
+                redo2: std::mem::replace(&mut self.redo2, other.redo2),
+            };
+            self.parked.insert(self.file, mine);
+            self.file = file;
+            self.shown.clear();
+        }
+        self.files = self.engine.study_files();
+        self.parked.retain(|id, _| self.files.iter().any(|f| f.id == *id));
+        self.compounds = self.engine.study_state("").compounds;
         self.spectra = self.engine.list_compound_spectra(None).unwrap_or_default();
         let ids: BTreeSet<&String> = self.spectra.iter().map(|s| &s.id).collect();
         self.shown.retain(|id| ids.contains(id));
     }
 
-    fn keep_look(&mut self) {
+    pub(crate) fn keep_look(&mut self) {
         let Some(id) = self.current.clone().filter(|_| !self.lcms) else { return };
         let look = if self.two { Looked::Two(self.view2) } else { Looked::One(self.view1) };
         self.looked.insert(id.clone(), look);
@@ -548,9 +627,74 @@ impl BondSmith {
         }
     }
 
+    /// Go to another workspace.
+    pub fn go(&mut self, mode: Mode) {
+        if mode == Mode::Home && self.mode != Mode::Home {
+            self.before_home = self.mode;
+        }
+        self.mode = mode;
+        self.hand = view1d::Hand::default();
+        // There is no bar with tools in Assign, so none stays in hand unseen.
+        if mode == Mode::Assign {
+            self.tool = Tool::Zoom;
+        }
+        // Only 1D spectra are assigned.
+        if mode == Mode::Assign && (self.current.is_none() || self.two || self.lcms) {
+            let one = self.spectra.iter().find(|s| s.dimension == "1d").map(|s| s.id.clone());
+            if let Some(id) = one {
+                self.show_spectrum(&id);
+            }
+        }
+    }
+
+    /// Whether the study has anything in it.
+    #[must_use]
+    pub fn something(&self) -> bool {
+        self.current.is_some()
+            || self.has_structure()
+            || self.compounds.len() > 1
+            || self.engine.document_path.is_some()
+    }
+
+    #[must_use]
+    pub(crate) fn dirty(&self) -> bool {
+        // While work is done the engine is elsewhere.
+        if self.working().is_some() {
+            self.files.iter().any(|f| f.active && f.dirty)
+        } else {
+            self.engine.is_dirty() && self.something()
+        }
+    }
+
+    pub(crate) fn has_earlier(&self) -> bool {
+        !self.earlier.is_empty()
+    }
+
+    /// After a change of study or compound: a spectrum of it, if there is one.
+    pub(crate) fn show_any(&mut self) {
+        if self.current.is_some() {
+            return;
+        }
+        (self.two, self.lcms) = (false, false);
+        self.contours.stale();
+        let assigning = self.mode == Mode::Assign;
+        let mut all = self.spectra.iter().filter(|s| !assigning || s.dimension == "1d");
+        match all.next().map(|s| s.id.clone()) {
+            Some(id) => self.show_spectrum(&id),
+            None => self.refresh(),
+        }
+    }
+
     /// Show a spectrum of the list.
     pub fn select(&mut self, id: &str) {
-        self.drawing = false;
+        let one = self.spectra.iter().any(|s| s.id == id && s.dimension == "1d");
+        if self.mode != Mode::Assign || !one {
+            self.mode = Mode::Spectra;
+        }
+        self.show_spectrum(id);
+    }
+
+    fn show_spectrum(&mut self, id: &str) {
         self.sketch.suggestions.clear();
         self.keep_look();
         self.earlier.clear();
@@ -622,8 +766,9 @@ impl BondSmith {
             && !self.spectra.iter().any(|s| s.id == id)
         {
             self.current = None;
+            (self.two, self.lcms) = (false, false);
             if let Some(next) = self.spectra.first().map(|s| s.id.clone()) {
-                self.select(&next);
+                self.show_spectrum(&next);
                 return;
             }
         }
@@ -640,11 +785,8 @@ impl BondSmith {
             self.selected = None;
         }
         let ones = self.spectra.iter().filter(|s| s.dimension == "1d").count();
-        self.traces = if ones > usize::from(!self.two) {
-            self.engine.get_study_1d_traces(1 << 15)
-        } else {
-            Vec::new()
-        };
+        self.traces =
+            if ones > usize::from(!self.two) { self.engine.get_study_1d_traces(1 << 15) } else { Vec::new() };
         if self.two {
             self.contours.stale();
         } else if let Some(s) = self.engine.bruker.as_ref() {
@@ -758,7 +900,11 @@ impl BondSmith {
     }
 
     /// As [`Self::act2`], for what takes long.
-    pub fn work2(&mut self, what: &str, call: impl FnOnce(&EngineCore) -> Result<(), String> + Send + 'static) {
+    pub fn work2(
+        &mut self,
+        what: &str,
+        call: impl FnOnce(&EngineCore) -> Result<(), String> + Send + 'static,
+    ) {
         if self.working().is_some() {
             return;
         }
@@ -809,7 +955,8 @@ impl BondSmith {
                 let raw = s.raw.as_ref().ok_or("The raw data is not there")?;
                 let pipeline = &mut inner.pipeline_2d;
                 let none = "There are no peaks to go by.";
-                let f2 = pipeline.estimate_f2_phase(raw, &s.recipe).map_err(|e| e.to_string())?.ok_or(none)?;
+                let f2 =
+                    pipeline.estimate_f2_phase(raw, &s.recipe).map_err(|e| e.to_string())?.ok_or(none)?;
                 let recipe = DspRecipe2D { f2_ph0_deg: f2, ..s.recipe.clone() };
                 let f1 = pipeline.estimate_f1_phase(raw, &recipe).map_err(|e| e.to_string())?.ok_or(none)?;
                 Process2DSpectrumRequestDto {
@@ -823,22 +970,27 @@ impl BondSmith {
         });
     }
 
-    fn can_undo(&self) -> bool {
-        if self.lcms && !self.drawing {
+    /// A spectrum is on screen, or would be if there were one.
+    fn on_spectrum(&self) -> bool {
+        matches!(self.mode, Mode::Spectra | Mode::Assign)
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        if self.lcms && self.on_spectrum() {
             return false;
         }
-        if self.two && !self.drawing {
+        if self.two && self.on_spectrum() {
             self.undo2.iter().any(|(id, _)| Some(id) == self.current.as_ref())
         } else {
             !self.engine.undo_stack.is_empty() || !self.engine.study_undo_stack.is_empty()
         }
     }
 
-    fn can_redo(&self) -> bool {
-        if self.lcms && !self.drawing {
+    pub(crate) fn can_redo(&self) -> bool {
+        if self.lcms && self.on_spectrum() {
             return false;
         }
-        if self.two && !self.drawing {
+        if self.two && self.on_spectrum() {
             self.redo2.iter().any(|(id, _)| Some(id) == self.current.as_ref())
         } else {
             !self.engine.redo_stack.is_empty() || !self.engine.study_redo_stack.is_empty()
@@ -846,14 +998,15 @@ impl BondSmith {
     }
 
     pub fn step(&mut self, back: bool) {
-        if self.working().is_some() || (self.lcms && !self.drawing) {
+        if self.working().is_some() || (self.lcms && self.on_spectrum()) {
             return;
         }
-        if !self.two || self.drawing {
+        if !self.two || !self.on_spectrum() {
             let receipt = self.act(|e| if back { e.undo() } else { e.redo() });
             if let Some(r) = receipt {
                 self.message = r.message;
             }
+            self.show_any();
             return;
         }
         let Some(now) = self.session2().map(|s| State2::of(&s)) else { return };
@@ -875,56 +1028,79 @@ impl BondSmith {
         self.message = if back { "Undone" } else { "Done again" }.into();
     }
 
-    pub fn remove(&mut self, id: &str) {
-        let Some(compound) = self.spectra.iter().find(|s| s.id == id).map(|s| s.compound_id.clone())
-        else {
+    pub(crate) fn remove_from(&mut self, id: &str, compound: &str) {
+        self.act(|e| e.remove_spectrum(id, compound));
+        self.show_any();
+    }
+
+    /// Carry out a line of processing commands, such as `lb 0.3; efp; apk`.
+    pub fn command_line(&mut self, text: &str) {
+        let text = text.trim().to_owned();
+        if text.is_empty() || self.working().is_some() {
             return;
-        };
-        self.act(|e| e.remove_spectrum(id, &compound));
+        }
+        if !self.two {
+            let done = self.act(|e| {
+                // All of the line is one step to undo.
+                let before = e.undo_stack.len();
+                let result = exec_spectroscopy_cli(e, &text, None);
+                e.undo_stack.truncate((before + 1).min(e.undo_stack.len()));
+                result
+            });
+            self.told(done);
+            return;
+        }
+        let (Some(id), Some(s)) = (self.current.clone(), self.session2()) else { return };
+        let before = State2::of(&s);
+        self.work("Processing", move |engine| {
+            let result = exec_spectroscopy_cli(engine, &text, None);
+            Box::new(move |app| {
+                let done = app.changed2(id, before, result);
+                app.forms.phase2 = None;
+                app.told(done);
+            })
+        });
+    }
+
+    fn told(&mut self, done: Option<SpectroscopyCliResultDto>) {
+        match done {
+            Some(r) if r.ok => self.message = r.summary,
+            Some(r) => self.error = Some(r.summary),
+            None => {}
+        }
     }
 
     // ---- The window ---------------------------------------------------------------------------
 
     fn keys(&mut self, ctx: &Context) {
-        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-        if hit(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || hit(Modifiers::COMMAND, Key::Y) {
-            self.step(false);
-        } else if hit(Modifiers::COMMAND, Key::Z) {
-            self.step(true);
-        }
-        if hit(Modifiers::COMMAND | Modifiers::SHIFT, Key::O) {
-            self.ask_open(ctx, true);
-        } else if hit(Modifiers::COMMAND, Key::O) {
-            self.ask_open(ctx, false);
-        }
-        if hit(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
-            self.save(ctx, true);
-        } else if hit(Modifiers::COMMAND, Key::S) {
-            self.save(ctx, false);
-        }
-        if self.drawing && !ctx.egui_wants_keyboard_input() && hit(Modifiers::NONE, Key::Home) {
+        self.command_keys(ctx);
+        let hit = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        if self.mode == Mode::Draw && !ctx.egui_wants_keyboard_input() && hit(Key::Home) {
             self.sketch.look = None;
         }
-        if ctx.egui_wants_keyboard_input() || self.current.is_none() || self.drawing {
+        if ctx.egui_wants_keyboard_input() || self.current.is_none() || !self.on_spectrum() {
             return;
         }
         if self.lcms {
-            self.run_keys(|k| hit(Modifiers::NONE, k));
+            self.run_keys(hit);
             return;
         }
-        for &tool in if self.two { &Tool::TWO[..] } else { &Tool::ONE[..] } {
-            if hit(Modifiers::NONE, tool.key()) {
-                self.take(tool);
-            }
+        if self.mode == Mode::Spectra
+            && let Some(tool) = self.tool_of_key(ctx)
+        {
+            self.take(tool);
         }
-        if hit(Modifiers::NONE, Key::Home) {
+        if hit(Key::Colon) || hit(Key::Slash) {
+            self.to_command = true;
+        }
+        if hit(Key::Home) {
             self.mark_view();
             self.whole();
         }
-        if hit(Modifiers::NONE, Key::Backspace) {
+        if hit(Key::Backspace) {
             self.back();
         }
-        if hit(Modifiers::NONE, Key::Escape) {
+        if hit(Key::Escape) {
             self.hand = view1d::Hand::default();
         }
     }
@@ -934,155 +1110,12 @@ impl BondSmith {
         self.tool = tool;
         self.hand = view1d::Hand::default();
         match tool {
-            Tool::Phase | Tool::Baseline | Tool::Reference => self.tab = Tab::Process,
-            Tool::Peaks => self.tab = Tab::Peaks,
-            Tool::Integrals | Tool::Multiplets => self.tab = Tab::Multiplets,
-            Tool::Fit => self.tab = Tab::Analyze,
+            Tool::Phase | Tool::Baseline | Tool::Reference => self.scroll_to = Some(Tab::Process),
+            Tool::Peaks => self.scroll_to = Some(Tab::Peaks),
+            Tool::Integrals | Tool::Multiplets => self.scroll_to = Some(Tab::Multiplets),
+            Tool::Fit => self.scroll_to = Some(Tab::Analyze),
             Tool::Zoom | Tool::Pan | Tool::Measure => {}
         }
-    }
-
-    fn menus(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        let open = self.current.is_some();
-        let some = open || self.has_structure();
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                let item = |ui: &mut Ui, text: &str, keys: &str, on: bool| {
-                    ui.add_enabled(on, egui::Button::new(text).shortcut_text(keys)).clicked()
-                };
-                if item(ui, "Open File...", "Ctrl+O", true) {
-                    self.ask_open(&ctx, false);
-                }
-                if item(ui, "Open Folder...", "Ctrl+Shift+O", true) {
-                    self.ask_open(&ctx, true);
-                }
-                ui.separator();
-                if item(ui, "Save", "Ctrl+S", some) {
-                    self.save(&ctx, false);
-                }
-                if item(ui, "Save As...", "Ctrl+Shift+S", some) {
-                    self.save(&ctx, true);
-                }
-                if item(ui, "Export Figure...", "", open && !self.drawing && !self.lcms) {
-                    self.ask_figure(&ctx);
-                }
-                if item(ui, "Export Structure...", "", self.has_structure()) {
-                    self.ask_structure();
-                }
-                ui.separator();
-                if item(ui, "Quit", "", true) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                let undo = egui::Button::new("Undo").shortcut_text("Ctrl+Z");
-                if ui.add_enabled(self.can_undo(), undo).clicked() {
-                    self.step(true);
-                }
-                let redo = egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z");
-                if ui.add_enabled(self.can_redo(), redo).clicked() {
-                    self.step(false);
-                }
-            });
-            ui.menu_button("View", |ui| {
-                let button = |text, keys| egui::Button::new(text).shortcut_text(keys);
-                if ui.add_enabled(open, button("Whole Spectrum", "Home")).clicked() {
-                    self.mark_view();
-                    self.whole();
-                }
-                if ui.add_enabled(open, button("Previous View", "Backspace")).clicked() {
-                    self.back();
-                }
-            });
-        });
-    }
-
-    fn tools(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Open...").on_hover_text("Open a spectrum or study (Ctrl+O)").clicked() {
-                self.ask_open(ui.ctx(), false);
-            }
-            if ui.button("Folder...").on_hover_text("Open a folder of spectra (Ctrl+Shift+O)").clicked() {
-                self.ask_open(ui.ctx(), true);
-            }
-            ui.separator();
-            if ui.add_enabled(self.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
-                self.step(true);
-            }
-            if ui.add_enabled(self.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
-                self.step(false);
-            }
-            if self.drawing {
-                ui.separator();
-                self.pens(ui);
-                return;
-            }
-            if self.current.is_none() {
-                return;
-            }
-            ui.separator();
-            if self.lcms {
-                self.grips(ui);
-                return;
-            }
-            for &tool in if self.two { &Tool::TWO[..] } else { &Tool::ONE[..] } {
-                let hint = format!("{} ({})", tool.hint(self.two), tool.key().name());
-                if theme::toggle(ui, tool.name(), self.tool == tool).on_hover_text(hint).clicked() {
-                    self.take(tool);
-                }
-            }
-            ui.separator();
-            if ui.button("Whole").on_hover_text("The whole spectrum (Home)").clicked() {
-                self.mark_view();
-                self.whole();
-            }
-            let back = egui::Button::new("Back");
-            if ui.add_enabled(!self.earlier.is_empty(), back).on_hover_text("The view before (Backspace)").clicked() {
-                self.back();
-            }
-            if self.two {
-                if ui.button("\u{2212}").on_hover_text("Fewer contours").clicked() {
-                    self.view2.level *= view2d::STEP;
-                }
-                if ui.button("+").on_hover_text("More contours").clicked() {
-                    self.view2.level /= view2d::STEP;
-                }
-            } else {
-                if ui.button("Fit height").on_hover_text("As high as what is on screen allows").clicked()
-                    && let Some(s) = self.engine.bruker.as_ref()
-                {
-                    self.view1.fit_height(&s.processed);
-                }
-                if ui.button("\u{2212}").on_hover_text("Lower").clicked() {
-                    self.view1.top *= 1.5;
-                }
-                if ui.button("+").on_hover_text("Higher").clicked() {
-                    self.view1.top /= 1.5;
-                }
-            }
-        });
-    }
-
-    fn welcome(&mut self, ui: &mut Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.32);
-            ui.label(RichText::new("Drop a spectrum here").size(24.0).color(theme::PRIMARY));
-            ui.label("A Bruker folder, a zip of them, JCAMP-DX, Varian, JEOL, NMRPipe or Magritek data, or a saved study.");
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 315.0).max(0.0) / 2.0);
-                if theme::main_button(ui, "Open File...").clicked() {
-                    self.ask_open(ui.ctx(), false);
-                }
-                if theme::main_button(ui, "Open Folder...").clicked() {
-                    self.ask_open(ui.ctx(), true);
-                }
-                if ui.button("Draw a Structure").clicked() {
-                    self.draw();
-                }
-            });
-        });
     }
 
     fn dialogs(&mut self, ctx: &Context) {
@@ -1096,8 +1129,9 @@ impl BondSmith {
                         let name = f.title.as_deref().filter(|t| !t.trim().is_empty());
                         let name = name.unwrap_or(&f.folder_name).lines().next().unwrap_or("").trim();
                         let kind = crate::scale::nucleus(&f.nucleus);
-                        let kind = if f.dimension == "2d" { format!("{} {kind}", f.experiment) } else { kind };
-                        ui.checkbox(on, format!("{}   {kind}   {name}", f.folder_name));
+                        let kind =
+                            if f.dimension == "2d" { format!("{} {kind}", f.experiment) } else { kind };
+                        theme::check(ui, on, format!("{}   {kind}   {name}", f.folder_name));
                     }
                 });
                 ui.horizontal(|ui| {
@@ -1127,25 +1161,40 @@ impl BondSmith {
             // Least of all while saving.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_after = true;
-        } else if closing && self.engine.is_dirty() && !self.close_now && (self.current.is_some() || self.has_structure()) {
+        } else if closing && (self.dirty() || self.engine.has_other_dirty_files()) && !self.close_now {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.leaving = true;
+            self.leaving = Some(Leaving::Window);
         }
-        if self.leaving {
+        if let Some(what) = self.leaving {
+            let unsaved: Vec<&StudyFileDto> = self
+                .files
+                .iter()
+                .filter(|f| f.dirty && (what == Leaving::Window || what == Leaving::Study(f.id)))
+                .collect();
+            let names: Vec<String> = unsaved.iter().map(|f| f.name.clone()).collect();
+            let first = unsaved.first().map(|f| f.id);
             egui::Modal::new("leaving".into()).show(ctx, |ui| {
                 ui.heading("Close without saving?");
-                ui.label("There are changes that are not in a file.");
+                ui.label(format!("There are changes that are not in a file: {}.", names.join(", ")));
                 ui.horizontal(|ui| {
                     if theme::main_button(ui, "Save...").clicked() {
-                        self.leaving = false;
+                        self.leaving = None;
+                        if let Some(id) = first {
+                            self.pick_study(id);
+                        }
                         self.save(ctx, false);
                     }
                     if ui.button("Cancel").clicked() {
-                        self.leaving = false;
+                        self.leaving = None;
                     }
                     if ui.button("Close without Saving").clicked() {
-                        (self.leaving, self.close_now) = (false, true);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.leaving = None;
+                        if let Leaving::Study(id) = what {
+                            self.close_study(id);
+                        } else {
+                            self.close_now = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
                 });
             });
@@ -1172,90 +1221,103 @@ impl BondSmith {
             self.close_after = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if free && self.choice.is_none() && !self.leaving {
+        if free
+            && self.choice.is_none()
+            && self.leaving.is_none()
+            && self.palette.is_none()
+            && self.inserting.is_none()
+        {
             self.keys(&ctx);
         }
 
-        egui::Panel::top("top").show(ui, |ui| {
-            ui.add_enabled_ui(free, |ui| {
-                self.menus(ui);
-                self.tools(ui);
-            });
-            ui.add_space(2.0);
+        let bar = egui::Frame::new().fill(theme::CHROME);
+        let pad = |x: i8, y: i8| egui::Margin::symmetric(x, y);
+        egui::Panel::top("menus").frame(bar.inner_margin(pad(6, 1))).show(ui, |ui| {
+            ui.add_enabled_ui(free, |ui| self.menus(ui));
         });
-        if let Some(error) = self.error.clone() {
-            let frame = egui::Frame::new().fill(egui::Color32::from_rgb(0xfd, 0xec, 0xea)).inner_margin(8.0);
-            egui::Panel::top("error").frame(frame).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Close").clicked() {
-                        self.error = None;
-                    }
-                    ui.add(egui::Label::new(RichText::new(error).color(theme::ERROR)).wrap());
-                });
+        egui::Panel::top("title").exact_size(40.0).frame(bar.inner_margin(pad(10, 0))).show(ui, |ui| {
+            ui.add_enabled_ui(free, |ui| self.title_bar(ui));
+        });
+        egui::Panel::bottom("status").exact_size(24.0).frame(bar.inner_margin(pad(10, 0))).show(ui, |ui| {
+            self.status_bar(ui, free);
+        });
+        let panel = egui::Frame::new().fill(theme::PANEL);
+        if self.mode == Mode::Home {
+            let nav = egui::Panel::left("nav").exact_size(224.0).resizable(false);
+            nav.frame(panel.inner_margin(pad(12, 16))).show(ui, |ui| {
+                ui.add_enabled_ui(free, |ui| self.home_nav(ui));
+            });
+        } else if self.show_tree {
+            let tree = egui::Panel::left("tree").default_size(224.0).size_range(190.0..=420.0);
+            tree.frame(panel.inner_margin(pad(8, 9))).show(ui, |ui| {
+                ui.add_enabled_ui(free, |ui| self.tree(ui));
             });
         }
-        egui::Panel::bottom("bottom").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let hint = match &self.current {
-                    _ if self.drawing => self.sketch.pen.hint(),
-                    Some(_) if self.lcms => self.ms.grip.hint(),
-                    Some(_) => self.tool.hint(self.two),
-                    None => "",
-                };
-                ui.label(theme::small(hint));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    match self.working() {
-                        Some((what, _)) => {
-                            ui.label(theme::small(format!("{what}...")));
-                            ui.add(egui::Spinner::new().size(14.0));
-                        }
-                        None => {
-                            ui.label(theme::small(self.message.clone()));
-                        }
-                    }
-                });
-            });
-        });
-        if self.current.is_some() || self.drawing {
-            egui::Panel::left("spectra").default_size(210.0).size_range(150.0..=400.0).show(ui, |ui| {
-                ui.add_enabled_ui(free, |ui| self.list(ui));
-            });
-            egui::Panel::right("panel").default_size(320.0).size_range(280.0..=560.0).show(ui, |ui| {
-                ui.add_enabled_ui(free, |ui| {
-                    if self.drawing {
-                        self.structure_panel(ui);
-                    } else if self.lcms {
-                        self.run_panel(ui);
-                    } else {
-                        self.panel(ui);
-                    }
-                });
-            });
+        // Assigning takes all the width, as in the desktop program.
+        if self.show_inspector && matches!(self.mode, Mode::Draw | Mode::Spectra) {
+            let side = egui::Panel::right("inspector").default_size(292.0).size_range(270.0..=560.0);
+            side.frame(panel.inner_margin(egui::Margin { left: 12, right: 4, top: 10, bottom: 0 })).show(
+                ui,
+                |ui| {
+                    ui.add_enabled_ui(free, |ui| match self.mode {
+                        Mode::Draw => self.structure_panel(ui),
+                        _ => self.inspector(ui),
+                    });
+                },
+            );
         }
         let white = egui::Frame::new().fill(egui::Color32::WHITE);
-        egui::CentralPanel::default().frame(white).show(ui, |ui| {
-            let seen = !self.drawing && (self.run().is_some() || self.two && self.contours.session.is_some());
-            if let (Some((what, _)), false) = (self.working(), seen) {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.4);
-                    ui.add(egui::Spinner::new().size(28.0));
-                    ui.label(format!("{what}..."));
-                });
-            } else if self.drawing {
-                self.canvas(ui);
-            } else if self.current.is_none() {
-                self.welcome(ui);
-            } else if self.lcms {
-                self.show_run(ui);
-            } else if self.two {
-                view2d::show(self, ui);
-            } else {
-                view1d::show(self, ui);
+        egui::CentralPanel::default().frame(white).show(ui, |ui| match self.mode {
+            Mode::Home => {
+                ui.add_enabled_ui(free, |ui| self.home(ui));
             }
+            Mode::Draw => self.draw_space(ui, free),
+            Mode::Spectra => self.spectra_space(ui, free),
+            Mode::Assign => self.assign_space(ui, free),
         });
+        self.error_note(&ctx);
+        self.typing_windows(&ctx);
         self.dialogs(&ctx);
     }
 }
+
+impl BondSmith {
+    /// What went wrong, at the top right until it is closed.
+    fn error_note(&mut self, ctx: &Context) {
+        let Some(error) = self.error.clone() else { return };
+        let area = egui::Area::new("error".into()).anchor(egui::Align2::RIGHT_TOP, vec2(-16.0, 78.0));
+        area.order(egui::Order::Foreground).show(ctx, |ui| {
+            let frame = egui::Frame::popup(ui.style())
+                .stroke(egui::Stroke::new(1.0, theme::PRIMARY))
+                .corner_radius(9);
+            frame.inner_margin(12.0).show(ui, |ui| {
+                ui.set_max_width(400.0);
+                ui.horizontal_top(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.5, theme::PRIMARY);
+                    ui.allocate_ui(vec2(330.0, 0.0), |ui| {
+                        ui.add(egui::Label::new(theme::Face::Regular.text(error, 12.0, theme::TEXT)).wrap());
+                    });
+                    if theme::icon_button(ui, crate::icons::CLOSE, "Close", vec2(20.0, 20.0), false).clicked()
+                    {
+                        self.error = None;
+                    }
+                });
+            });
+        });
+    }
+
+    /// Settings of the window from the last time.
+    pub fn remember(&mut self, storage: Option<&dyn eframe::Storage>) {
+        if storage.and_then(|s| s.get_string(START)).as_deref() == Some("false") {
+            self.start_at_home = false;
+            self.mode = Mode::Draw;
+        }
+    }
+}
+
+/// Name of the setting for what is shown first.
+const START: &str = "show-home-on-startup";
 
 /// Process the 2D spectrum again, and keep its peaks.
 fn process2(engine: &EngineCore, request: &Process2DSpectrumRequestDto) -> Result<(), String> {
@@ -1279,17 +1341,20 @@ pub fn spectrum_name(s: &CompoundSpectrumSummaryDto) -> String {
 }
 
 impl eframe::App for BondSmith {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(START, self.start_at_home.to_string());
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
         if self.working().is_some() {
             return;
         }
-        let file = self.engine.document_path.as_ref().and_then(|p| p.file_name());
-        let file = file.map_or_else(|| self.name(), |f| f.to_string_lossy().into_owned());
-        let star = if self.engine.is_dirty() && (self.current.is_some() || self.has_structure()) { "*" } else { "" };
-        let title = match &self.current {
-            Some(_) => format!("{star}{file}: BondSmith"),
-            None => "BondSmith".into(),
+        let star = if self.dirty() { "*" } else { "" };
+        let title = if self.something() {
+            format!("{star}{}: BondSmith", self.study_name())
+        } else {
+            "BondSmith".into()
         };
         if title != self.title {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

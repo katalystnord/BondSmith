@@ -111,8 +111,7 @@ pub fn running_integral(
         return Vec::new();
     }
     let part = &real[lo..=hi];
-    let (min, max) =
-        part.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+    let (min, max) = part.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
     let unit = (max - min).max(0.05 * largest).max(1e-9);
     let b0 = part[0] - bias * unit * 0.5;
     let b1 = part[part.len() - 1] - part[0] + slope * unit * 0.5;
@@ -144,7 +143,10 @@ pub fn line_shape(p: &nmr_dsp::deconv::DeconvPeak, ppm: f64) -> f64 {
 /// `1H` as it is written.
 #[must_use]
 pub fn nucleus(raw: &str) -> String {
-    let digits = ['\u{2070}', '\u{b9}', '\u{b2}', '\u{b3}', '\u{2074}', '\u{2075}', '\u{2076}', '\u{2077}', '\u{2078}', '\u{2079}'];
+    let digits = [
+        '\u{2070}', '\u{b9}', '\u{b2}', '\u{b3}', '\u{2074}', '\u{2075}', '\u{2076}', '\u{2077}', '\u{2078}',
+        '\u{2079}',
+    ];
     raw.chars().map(|c| c.to_digit(10).map_or(c, |d| digits[d as usize])).collect()
 }
 

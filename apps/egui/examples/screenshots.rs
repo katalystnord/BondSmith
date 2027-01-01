@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bondsmith_egui::app::{BondSmith, Together, Tool};
+use bondsmith_egui::app::{BondSmith, Mode, Together, Tool};
 use bondsmith_egui::panels::Tab;
 use egui::vec2;
 use egui_kittest::Harness;
@@ -14,12 +14,11 @@ fn main() {
     let folder = args.next().expect("a folder for the pictures");
     std::fs::create_dir_all(&folder).expect("the folder can be made");
     let given: Vec<PathBuf> = args.collect();
-    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/oracle/fixtures/bmrb/bmse000427_1H");
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/oracle/fixtures/bmrb/bmse000427_1H");
     let files = if given.is_empty() { vec![sample] } else { given };
 
     let mut h = Harness::builder()
-        .with_size(vec2(1360.0, 860.0))
+        .with_size(vec2(1400.0, 900.0))
         .with_step_dt(1.0 / 60.0)
         .wgpu()
         .build_eframe(|cc| BondSmith::new(&cc.egui_ctx));
@@ -32,6 +31,10 @@ fn main() {
         h.render().expect("drawn").save(folder.join(format!("{name}.png"))).expect("saved");
     };
     shoot(&mut h, "0-start");
+    if std::env::var("TOUR").is_ok() {
+        tour(&mut h, &shoot);
+        return;
+    }
     if let Ok(name) = std::env::var("STRUCTURE") {
         h.state_mut().sketch.typed = name;
         h.state_mut().draw_typed();
@@ -62,9 +65,8 @@ fn main() {
             continue;
         }
         if s.dimension == "2d" {
-            h.state_mut().tab = Tab::Peaks;
+            h.state_mut().scroll_to = Some(Tab::Peaks);
             shoot(&mut h, &format!("{name}-peaks"));
-            h.state_mut().tab = Tab::Process;
             continue;
         }
         h.state_mut().analyze_all(None);
@@ -85,16 +87,13 @@ fn main() {
         if h.state().has_structure() {
             let app = h.state_mut();
             app.whole();
-            app.tab = Tab::Assign;
-            let found = app.engine.auto_assign_nmr();
-            for s in &found {
-                app.assign(&s.atom_ids, &s.multiplet_id);
-            }
-            app.sketch.suggestions = found;
+            app.go(Mode::Assign);
+            app.suggest();
             shoot(&mut h, &format!("{name}-Assign"));
+            h.state_mut().go(Mode::Spectra);
         }
         for tab in [Tab::Report, Tab::Analyze] {
-            h.state_mut().tab = tab;
+            h.state_mut().scroll_to = Some(tab);
             shoot(&mut h, &format!("{name}-{tab:?}"));
         }
         h.state_mut().take(Tool::Zoom);
@@ -106,4 +105,27 @@ fn main() {
         h.state_mut().together = Together::Stacked;
         shoot(&mut h, "stacked");
     }
+}
+
+/// The same views as the photos of the desktop program that this window is compared with.
+fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &str)) {
+    h.state_mut().go(Mode::Draw);
+    shoot(h, "a-empty");
+    h.state_mut().go(Mode::Spectra);
+    shoot(h, "b-spectra-empty");
+    h.state_mut().open_example("phenylacetaldehyde_nmr");
+    shoot(h, "c-spectra");
+    h.state_mut().go(Mode::Draw);
+    shoot(h, "d-draw");
+    h.state_mut().go(Mode::Assign);
+    shoot(h, "e-assign");
+    h.state_mut().suggest();
+    shoot(h, "f-assign-proposed");
+    h.state_mut().open_example("suzuki_scheme");
+    shoot(h, "g-suzuki");
+    h.state_mut().open_example("paclitaxel_plate");
+    shoot(h, "h-paclitaxel");
+    h.state_mut().go(Mode::Home);
+    h.state_mut().gallery = true;
+    shoot(h, "i-examples");
 }

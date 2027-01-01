@@ -4,9 +4,13 @@
 //! their results and turns what the mouse does into calls to them.
 
 pub mod app;
-pub mod panels;
+pub mod home;
+pub mod icons;
 pub mod lcms;
+pub mod panels;
 pub mod scale;
+pub mod shell;
+pub mod spectra;
 pub mod structure;
 pub mod theme;
 pub mod view1d;

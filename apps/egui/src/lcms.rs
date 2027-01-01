@@ -4,14 +4,22 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use bondsmith_engine::v05_dto::{ExtractEicRequestDto, HrmsMatchReportDto, MatchHrmsRequestDto, MzmlSummaryDto};
+use bondsmith_engine::v05_dto::{
+    ExtractEicRequestDto, HrmsMatchReportDto, MatchHrmsRequestDto, MzmlSummaryDto,
+};
 use bondsmith_engine::v05_engine::{
     LoadedMzmlSession, V05SessionState, attach_mzml_summary_to_engine, ms_extract_eic_impl,
     ms_load_mzml_from_blob_impl, ms_load_mzml_impl, ms_match_hrms_envelope_impl,
 };
-use egui::{Align2, Color32, CursorIcon, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CursorIcon, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2,
+};
 use spectra_io::indexed_mzml::IndexedMzmlReader;
-use spectra_io::mzml::{ChromatogramPeak, ChromatogramTrace, IsotopePeakMatch, MsSpectrum, MzmlRun, Polarity, SpectrumRepresentation};
+use spectra_io::mzml::{
+    ChromatogramPeak, ChromatogramTrace, IsotopePeakMatch, MsSpectrum, MzmlRun, Polarity,
+    SpectrumRepresentation,
+};
 
 use crate::app::BondSmith;
 use crate::scale::ticks;
@@ -31,12 +39,15 @@ pub enum Grip {
 }
 
 impl Grip {
-    const ALL: [(Self, &str); 3] = [(Self::Zoom, "Zoom"), (Self::Average, "Average"), (Self::Extract, "Extract ion")];
+    const ALL: [(Self, &str); 3] =
+        [(Self::Zoom, "Zoom"), (Self::Average, "Average"), (Self::Extract, "Extract ion")];
 
     #[must_use]
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Zoom => "Click the chromatogram to see the spectrum at that time. Drag in either to zoom in, double-click for all. Left and right: next scan.",
+            Self::Zoom => {
+                "Click the chromatogram to see the spectrum at that time. Drag in either to zoom in, double-click for all. Left and right: next scan."
+            }
             Self::Average => "Drag across a peak of the chromatogram to see its mean spectrum.",
             Self::Extract => "Click a peak of the mass spectrum to see when this ion comes.",
         }
@@ -89,9 +100,8 @@ impl Seen {
     /// The highest places within these bounds, highest first.
     fn tops(&self, (lo, hi): (f64, f64)) -> Vec<usize> {
         let h = &self.heights;
-        let top = |i: usize| {
-            !self.line || ((i == 0 || h[i] >= h[i - 1]) && (i + 1 == h.len() || h[i] > h[i + 1]))
-        };
+        let top =
+            |i: usize| !self.line || ((i == 0 || h[i] >= h[i - 1]) && (i + 1 == h.len() || h[i] > h[i + 1]));
         let inside = |i: &usize| self.mz[*i] >= lo && self.mz[*i] <= hi && h[*i] > 0.0 && top(*i);
         let mut all: Vec<usize> = (0..self.mz.len().min(h.len())).filter(inside).collect();
         all.sort_by(|a, b| h[*b].total_cmp(&h[*a]));
@@ -279,7 +289,13 @@ fn axes(p: &Painter, pane: &Pane, title: &str, unit: &str) {
     for part in [0.0, 0.5, 1.0] {
         let y = pane.y(part * pane.top);
         p.line_segment([pos2(r.left() - 4.0, y), pos2(r.left(), y)], Stroke::new(1.0, theme::GRAY));
-        p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{:.0}%", part * 100.0), font.clone(), theme::GRAY);
+        p.text(
+            pos2(r.left() - 6.0, y),
+            Align2::RIGHT_CENTER,
+            format!("{:.0}%", part * 100.0),
+            font.clone(),
+            theme::GRAY,
+        );
     }
     p.text(r.left_top() + vec2(4.0, 2.0), Align2::LEFT_TOP, title, FontId::proportional(12.0), theme::TEXT);
     let top = format!("100% = {:.2e}", pane.top);
@@ -389,11 +405,15 @@ impl BondSmith {
         let read = move |session: &LoadedMzmlSession| -> Result<Seen, String> {
             let part = scans(session, from, to)?;
             if lo < hi {
-                let (mz, heights): (Vec<f64>, Vec<f64>) = part.average_ms1_window(lo, hi, BIN_DA).into_iter().unzip();
+                let (mz, heights): (Vec<f64>, Vec<f64>) =
+                    part.average_ms1_window(lo, hi, BIN_DA).into_iter().unzip();
                 if mz.is_empty() {
                     return Err("There is no scan in that time.".into());
                 }
-                let line = part.ms1_spectra().next().is_some_and(|s| s.representation == SpectrumRepresentation::Profile);
+                let line = part
+                    .ms1_spectra()
+                    .next()
+                    .is_some_and(|s| s.representation == SpectrumRepresentation::Profile);
                 Ok(Seen { time: (lo, hi), level: 1, precursor: None, mz, heights, line })
             } else {
                 part.ms1_at_rt(lo).map(Seen::of).ok_or_else(|| "There is no scan at that time.".into())
@@ -483,7 +503,8 @@ impl BondSmith {
         let Some(id) = self.current.clone() else { return };
         self.work("Comparing", move |engine| {
             let v05 = engine.v05_session();
-            let found = in_engine(&v05, &session).and_then(|()| ms_match_hrms_envelope_impl(&request, None, &v05));
+            let found =
+                in_engine(&v05, &session).and_then(|()| ms_match_hrms_envelope_impl(&request, None, &v05));
             Box::new(move |app| match (found, app.ms.runs.get_mut(&id)) {
                 (Ok(found), Some(run)) => {
                     let all = found.peak_matches.iter().map(|m| m.theoretical_mz);
@@ -517,7 +538,7 @@ impl BondSmith {
         }
     }
 
-    fn whole_run(&mut self) {
+    pub(crate) fn whole_run(&mut self) {
         if let Some(run) = self.run_mut() {
             (run.time, run.mz) = (run.all_time(), run.all_mz());
         }
@@ -539,10 +560,20 @@ impl BondSmith {
         let Some(mut run) = self.ms.runs.remove(&id) else {
             let path = self.spectra.iter().find(|s| s.id == id).and_then(|s| s.source_path.clone());
             let text = match path {
-                Some(p) => format!("The data of this run is not in the study, but in the file\n{p}\nwhich could not be read."),
-                None => "The data of this run is not in the study.\nOpen its .mzML file again to see it.".into(),
+                Some(p) => format!(
+                    "The data of this run is not in the study, but in the file\n{p}\nwhich could not be read."
+                ),
+                None => {
+                    "The data of this run is not in the study.\nOpen its .mzML file again to see it.".into()
+                }
             };
-            ui.painter().text(all.center(), Align2::CENTER_CENTER, text, FontId::proportional(14.0), theme::GRAY);
+            ui.painter().text(
+                all.center(),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(14.0),
+                theme::GRAY,
+            );
             return;
         };
         let middle = all.top() + all.height() * 0.45;
@@ -552,7 +583,11 @@ impl BondSmith {
         let (x, y, name) = run.trace();
         let top = highest(x, y, run.time);
         let above = Pane { rect: room(all.top(), middle), range: run.time, top };
-        let below = Pane { rect: room(middle, all.bottom()), range: run.mz, top: highest(&run.seen.mz, &run.seen.heights, run.mz) };
+        let below = Pane {
+            rect: room(middle, all.bottom()),
+            range: run.mz,
+            top: highest(&run.seen.mz, &run.seen.heights, run.mz),
+        };
         let p = ui.painter_at(all);
 
         self.chromatogram(&p, &run, &above, (x, y, &name));
@@ -578,16 +613,23 @@ impl BondSmith {
         axes(p, pane, name, "time (min)");
         let clip = p.with_clip_rect(pane.rect.expand(1.0));
         let (a, b) = (pane.x(run.seen.time.0), pane.x(run.seen.time.1));
-        let mark = theme::PRIMARY.gamma_multiply(if run.seen.is_mean() { 0.15 } else { 0.8 });
+        let mark = theme::SELECTION.gamma_multiply(if run.seen.is_mean() { 0.15 } else { 0.8 });
         let band = Rect::from_x_y_ranges(a..=b.max(a + 1.5), pane.rect.y_range());
         clip.rect_filled(band, 0.0, mark);
         clip.add(Shape::line(curve(x, y, pane), Stroke::new(1.2, theme::TRACE)));
-        let most = run.ions.iter().map(|i| highest(&i.trace.rt_min, &i.trace.intensities, run.time)).fold(0.0, f64::max);
+        let most = run
+            .ions
+            .iter()
+            .map(|i| highest(&i.trace.rt_min, &i.trace.intensities, run.time))
+            .fold(0.0, f64::max);
         for (i, ion) in run.ions.iter().enumerate() {
             // On a scale of their own: they are much weaker than all ions together.
             let own = Pane { top: most.max(1e-9), ..*pane };
             let color = ion_color(i);
-            clip.add(Shape::line(curve(&ion.trace.rt_min, &ion.trace.intensities, &own), Stroke::new(1.4, color)));
+            clip.add(Shape::line(
+                curve(&ion.trace.rt_min, &ion.trace.intensities, &own),
+                Stroke::new(1.4, color),
+            ));
             if let Some(t) = ion.trace.apex_rt_min.filter(|t| *t >= pane.range.0 && *t <= pane.range.1) {
                 let at = pos2(pane.x(t), own.y(ion.trace.apex_intensity.unwrap_or(0.0)) - 2.0);
                 clip.text(at, Align2::CENTER_BOTTOM, format!("{t:.2}"), FontId::proportional(11.0), color);
@@ -597,7 +639,8 @@ impl BondSmith {
             // The times of the highest peaks.
             let inside = |i: &usize| x[*i] >= pane.range.0 && x[*i] <= pane.range.1;
             let n = x.len().min(y.len());
-            let tops = (1..n.saturating_sub(1)).filter(inside).filter(|&i| y[i] >= y[i - 1] && y[i] > y[i + 1]);
+            let tops =
+                (1..n.saturating_sub(1)).filter(inside).filter(|&i| y[i] >= y[i - 1] && y[i] > y[i + 1]);
             let mut tops: Vec<usize> = tops.filter(|&i| y[i] > 0.05 * pane.top).collect();
             tops.sort_by(|a, b| y[*b].total_cmp(&y[*a]));
             numbers(&clip, pane, tops.iter().map(|&i| (x[i], y[i], format!("{:.2}", x[i]))), 34.0, 2.0);
@@ -623,7 +666,11 @@ impl BondSmith {
             ui.set_cursor_icon(CursorIcon::Crosshair);
         }
         if r.double_clicked() {
-            if upper { run.time = run.all_time() } else { run.mz = run.all_mz() }
+            if upper {
+                run.time = run.all_time()
+            } else {
+                run.mz = run.all_mz()
+            }
             return;
         }
         if r.drag_started() {
@@ -631,8 +678,15 @@ impl BondSmith {
             self.ms.drag = Some((upper, from));
         }
         if let Some((_, from)) = self.ms.drag.filter(|d| d.0 == upper) {
-            let band = Rect::from_x_y_ranges(pane.x(from.min(here))..=pane.x(from.max(here)), pane.rect.y_range());
-            p.rect(band, 0.0, theme::PRIMARY.gamma_multiply(0.12), Stroke::new(1.0, theme::PRIMARY), StrokeKind::Inside);
+            let band =
+                Rect::from_x_y_ranges(pane.x(from.min(here))..=pane.x(from.max(here)), pane.rect.y_range());
+            p.rect(
+                band,
+                0.0,
+                theme::SELECTION.gamma_multiply(0.12),
+                Stroke::new(1.0, theme::SELECTION),
+                StrokeKind::Inside,
+            );
             if r.drag_stopped() {
                 self.ms.drag = None;
                 let (lo, hi) = (from.min(here), from.max(here));
@@ -650,7 +704,13 @@ impl BondSmith {
                 *look = Some((here, here));
             } else if r.hovered() {
                 let text = format!("{here:.2} min");
-                p.text(at + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, text, FontId::proportional(12.0), theme::PRIMARY);
+                p.text(
+                    at + vec2(10.0, -10.0),
+                    Align2::LEFT_BOTTOM,
+                    text,
+                    FontId::proportional(12.0),
+                    theme::SELECTION,
+                );
             }
             return;
         }
@@ -658,14 +718,14 @@ impl BondSmith {
         let near = (pane.value(at.x - 6.0), pane.value(at.x + 6.0));
         if let Some(&i) = run.seen.tops(near).first() {
             let (mz, height) = (run.seen.mz[i], run.seen.heights[i]);
-            p.circle_stroke(pos2(pane.x(mz), pane.y(height)), 4.0, Stroke::new(1.5, theme::PRIMARY));
+            p.circle_stroke(pos2(pane.x(mz), pane.y(height)), 4.0, Stroke::new(1.5, theme::SELECTION));
             let text = format!("m/z {mz:.4}   {:.1}%", height / pane.top * 100.0);
             let place = pos2(at.x + 12.0, at.y.min(pane.rect.bottom() - 6.0));
-            let text = p.layout_no_wrap(text, FontId::proportional(12.0), theme::PRIMARY);
+            let text = p.layout_no_wrap(text, FontId::proportional(12.0), theme::SELECTION);
             let left = place.x.min(pane.rect.right() - text.size().x - 4.0);
             let back = Rect::from_min_size(pos2(left, place.y - text.size().y), text.size());
             p.rect_filled(back.expand(2.0), 2.0, Color32::from_white_alpha(230));
-            p.galley(back.min, text, theme::PRIMARY);
+            p.galley(back.min, text, theme::SELECTION);
             if r.clicked() && grip == Grip::Extract {
                 *extract = Some(mz);
             }
@@ -679,7 +739,7 @@ impl BondSmith {
             return;
         };
         let (mut look, mut extract, mut check) = (None, None, false);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.scope(|ui| {
             let s = &run.summary;
             let polarity = match s.polarity {
                 Polarity::Positive => "positive, ",
@@ -692,10 +752,10 @@ impl BondSmith {
             )));
             heading(ui, "Chromatogram");
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut run.base, Base::Total, "Total ions");
-                ui.radio_value(&mut run.base, Base::Highest, "Base peak");
+                theme::choice(ui, &mut run.base, Base::Total, "Total ions");
+                theme::choice(ui, &mut run.base, Base::Highest, "Base peak");
                 for (i, t) in s.uv_dad_traces.iter().enumerate() {
-                    ui.radio_value(&mut run.base, Base::Light(i), light_name(t.wavelength_nm, &t.id));
+                    theme::choice(ui, &mut run.base, Base::Light(i), &light_name(t.wavelength_nm, &t.id));
                 }
             });
 
@@ -717,7 +777,9 @@ impl BondSmith {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Of the structure:");
                     let q = &self.engine.properties;
-                    for (name, mz) in [("M+H", q.esi_m_plus_h), ("M+Na", q.esi_m_plus_na), ("M-H", q.esi_m_minus_h)] {
+                    for (name, mz) in
+                        [("M+H", q.esi_m_plus_h), ("M+Na", q.esi_m_plus_na), ("M-H", q.esi_m_minus_h)]
+                    {
                         if ui.button(name).on_hover_text(format!("m/z {mz:.4}")).clicked() {
                             extract = Some((mz, format!("{name}  {mz:.4}")));
                         }
@@ -734,7 +796,11 @@ impl BondSmith {
                     for (i, ion) in run.ions.iter().enumerate() {
                         ui.colored_label(ion_color(i), &ion.label);
                         let apex = ion.trace.apex_rt_min.unwrap_or(0.0);
-                        if ui.link(format!("{apex:.2}")).on_hover_text("Show the spectrum at this time").clicked() {
+                        if ui
+                            .link(format!("{apex:.2}"))
+                            .on_hover_text("Show the spectrum at this time")
+                            .clicked()
+                        {
                             look = Some(apex);
                         }
                         ui.label(ion.peak.as_ref().map_or_else(String::new, |p| format!("{:.3e}", p.area)));
@@ -755,11 +821,14 @@ impl BondSmith {
                 let own = self.engine.properties.formula.clone();
                 let hint = if self.has_structure() { own } else { "C9H8O4".into() };
                 ui.add(egui::TextEdit::singleline(&mut self.ms.formula).desired_width(110.0).hint_text(hint));
-                egui::ComboBox::from_id_salt("adduct").width(66.0).selected_text(self.ms.adduct.clone()).show_ui(ui, |ui| {
-                    for a in ADDUCTS {
-                        ui.selectable_value(&mut self.ms.adduct, a.to_owned(), a);
-                    }
-                });
+                egui::ComboBox::from_id_salt("adduct")
+                    .width(66.0)
+                    .selected_text(self.ms.adduct.clone())
+                    .show_ui(ui, |ui| {
+                        for a in ADDUCTS {
+                            ui.selectable_value(&mut self.ms.adduct, a.to_owned(), a);
+                        }
+                    });
                 let any = self.has_structure() || !self.ms.formula.trim().is_empty();
                 check = ui.add_enabled_ui(any, |ui| main_button(ui, "Compare")).inner.clicked();
             });
@@ -767,10 +836,18 @@ impl BondSmith {
             if let Some(m) = &run.report {
                 let color = if m.passed { theme::INTEGRAL } else { theme::ERROR };
                 let verdict = if m.passed { "fits" } else { "does not fit" };
-                ui.colored_label(color, format!(
-                    "{} as {} {verdict}", m.formula.as_deref().unwrap_or("?"), m.adduct.as_deref().unwrap_or("?")
+                ui.colored_label(
+                    color,
+                    format!(
+                        "{} as {} {verdict}",
+                        m.formula.as_deref().unwrap_or("?"),
+                        m.adduct.as_deref().unwrap_or("?")
+                    ),
+                );
+                ui.label(format!(
+                    "{} of {} isotope peaks found, similarity {:.3}",
+                    m.matched_peaks, m.total_peaks, m.isotope_cosine
                 ));
-                ui.label(format!("{} of {} isotope peaks found, similarity {:.3}", m.matched_peaks, m.total_peaks, m.isotope_cosine));
                 egui::Grid::new("isotopes").num_columns(4).striped(true).show(ui, |ui| {
                     for name in ["expected", "height", "found", "ppm"] {
                         ui.label(small(name));
@@ -791,18 +868,23 @@ impl BondSmith {
                 let all: Vec<&MsSpectrum> = run.session.run.ms2_spectra().collect();
                 let mut show = None;
                 let high = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
-                egui::ScrollArea::vertical().id_salt("ms2").max_height(180.0).show_rows(ui, high, all.len(), |ui, rows| {
-                    for s in &all[rows] {
-                        let of = s.precursor_mz.map_or_else(|| "?".into(), |m| format!("{m:.4}"));
-                        let text = format!("{:.2} min   of m/z {of}", s.retention_time_min);
-                        let on = run.seen.level > 1
-                            && (run.seen.time.0 - s.retention_time_min).abs() < 1e-9
-                            && run.seen.precursor == s.precursor_mz;
-                        if ui.selectable_label(on, text).clicked() {
-                            show = Some(Seen::of(s));
+                egui::ScrollArea::vertical().id_salt("ms2").max_height(180.0).show_rows(
+                    ui,
+                    high,
+                    all.len(),
+                    |ui, rows| {
+                        for s in &all[rows] {
+                            let of = s.precursor_mz.map_or_else(|| "?".into(), |m| format!("{m:.4}"));
+                            let text = format!("{:.2} min   of m/z {of}", s.retention_time_min);
+                            let on = run.seen.level > 1
+                                && (run.seen.time.0 - s.retention_time_min).abs() < 1e-9
+                                && run.seen.precursor == s.precursor_mz;
+                            if ui.selectable_label(on, text).clicked() {
+                                show = Some(Seen::of(s));
+                            }
                         }
-                    }
-                });
+                    },
+                );
                 if let Some(seen) = show {
                     (run.seen, run.report) = (seen, None);
                     run.mz = run.all_mz();
@@ -841,7 +923,13 @@ fn numbers(p: &Painter, pane: &Pane, all: impl Iterator<Item = (f64, f64, String
             continue;
         }
         used.push(at);
-        p.text(pos2(at, pane.y(y) - above), Align2::CENTER_BOTTOM, text, FontId::proportional(11.0), theme::TEXT);
+        p.text(
+            pos2(at, pane.y(y) - above),
+            Align2::CENTER_BOTTOM,
+            text,
+            FontId::proportional(11.0),
+            theme::TEXT,
+        );
     }
 }
 
@@ -870,7 +958,10 @@ fn spectrum(p: &Painter, run: &Run, pane: &Pane) {
         for (x, h) in columns {
             #[allow(clippy::cast_precision_loss)]
             let x = x as f32 / 2.0;
-            clip.line_segment([pos2(x, pane.rect.bottom()), pos2(x, pane.y(h))], Stroke::new(1.2, theme::TRACE));
+            clip.line_segment(
+                [pos2(x, pane.rect.bottom()), pos2(x, pane.y(h))],
+                Stroke::new(1.2, theme::TRACE),
+            );
         }
     }
     if let Some(m) = &run.report {
