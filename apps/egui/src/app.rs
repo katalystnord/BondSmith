@@ -218,6 +218,8 @@ pub struct BondSmith {
     /// Home shows only the examples.
     pub gallery: bool,
     pub start_at_home: bool,
+    /// The dark or the light colors. `None`: as the computer's.
+    pub dark: Option<bool>,
     pub show_tree: bool,
     pub show_inspector: bool,
     /// All open studies, and the compounds of the one that is active.
@@ -302,6 +304,7 @@ impl BondSmith {
             before_home: Mode::Draw,
             gallery: false,
             start_at_home: true,
+            dark: None,
             show_tree: true,
             show_inspector: true,
             files: Vec::new(),
@@ -1204,6 +1207,7 @@ impl BondSmith {
     /// One frame of the whole window.
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        self.colors(&ctx);
         self.collect(std::time::Duration::ZERO);
         while let Ok(picked) = self.picked.try_recv() {
             match picked {
@@ -1230,7 +1234,7 @@ impl BondSmith {
             self.keys(&ctx);
         }
 
-        let bar = egui::Frame::new().fill(theme::CHROME);
+        let bar = egui::Frame::new().fill(theme::chrome());
         let pad = |x: i8, y: i8| egui::Margin::symmetric(x, y);
         egui::Panel::top("menus").frame(bar.inner_margin(pad(6, 1))).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.menus(ui));
@@ -1241,7 +1245,7 @@ impl BondSmith {
         egui::Panel::bottom("status").exact_size(24.0).frame(bar.inner_margin(pad(10, 0))).show(ui, |ui| {
             self.status_bar(ui, free);
         });
-        let panel = egui::Frame::new().fill(theme::PANEL);
+        let panel = egui::Frame::new().fill(theme::panel());
         if self.mode == Mode::Home {
             let nav = egui::Panel::left("nav").exact_size(224.0).resizable(false);
             nav.frame(panel.inner_margin(pad(12, 16))).show(ui, |ui| {
@@ -1266,7 +1270,7 @@ impl BondSmith {
                 },
             );
         }
-        let white = egui::Frame::new().fill(egui::Color32::WHITE);
+        let white = egui::Frame::new().fill(theme::raised());
         egui::CentralPanel::default().frame(white).show(ui, |ui| match self.mode {
             Mode::Home => {
                 ui.add_enabled_ui(free, |ui| self.home(ui));
@@ -1288,15 +1292,17 @@ impl BondSmith {
         let area = egui::Area::new("error".into()).anchor(egui::Align2::RIGHT_TOP, vec2(-16.0, 78.0));
         area.order(egui::Order::Foreground).show(ctx, |ui| {
             let frame = egui::Frame::popup(ui.style())
-                .stroke(egui::Stroke::new(1.0, theme::PRIMARY))
+                .stroke(egui::Stroke::new(1.0, theme::primary()))
                 .corner_radius(9);
             frame.inner_margin(12.0).show(ui, |ui| {
                 ui.set_max_width(400.0);
                 ui.horizontal_top(|ui| {
                     let (dot, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 3.5, theme::PRIMARY);
+                    ui.painter().circle_filled(dot.center(), 3.5, theme::primary());
                     ui.allocate_ui(vec2(330.0, 0.0), |ui| {
-                        ui.add(egui::Label::new(theme::Face::Regular.text(error, 12.0, theme::TEXT)).wrap());
+                        ui.add(
+                            egui::Label::new(theme::Face::Regular.text(error, 12.0, theme::text())).wrap(),
+                        );
                     });
                     if theme::icon_button(ui, crate::icons::CLOSE, "Close", vec2(20.0, 20.0), false).clicked()
                     {
@@ -1313,11 +1319,27 @@ impl BondSmith {
             self.start_at_home = false;
             self.mode = Mode::Draw;
         }
+        self.dark = storage.and_then(|s| s.get_string(THEME)).and_then(|t| match t.as_str() {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        });
+    }
+
+    /// The colors that are wanted now.
+    fn colors(&mut self, ctx: &Context) {
+        let dark = self.dark.unwrap_or_else(|| ctx.system_theme() == Some(egui::Theme::Dark));
+        if dark != theme::is_dark() {
+            theme::look(ctx, dark);
+            self.contours.stale();
+        }
     }
 }
 
 /// Name of the setting for what is shown first.
 const START: &str = "show-home-on-startup";
+/// Name of the setting for the colors.
+const THEME: &str = "theme";
 
 /// Process the 2D spectrum again, and keep its peaks.
 fn process2(engine: &EngineCore, request: &Process2DSpectrumRequestDto) -> Result<(), String> {
@@ -1343,6 +1365,12 @@ pub fn spectrum_name(s: &CompoundSpectrumSummaryDto) -> String {
 impl eframe::App for BondSmith {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(START, self.start_at_home.to_string());
+        let theme = match self.dark {
+            Some(true) => "dark",
+            Some(false) => "light",
+            None => "system",
+        };
+        storage.set_string(THEME, theme.into());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

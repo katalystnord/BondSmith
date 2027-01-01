@@ -273,33 +273,33 @@ fn curve(x: &[f64], y: &[f64], pane: &Pane) -> Vec<Pos2> {
 fn axes(p: &Painter, pane: &Pane, title: &str, unit: &str) {
     let r = pane.rect;
     let font = FontId::proportional(11.0);
-    p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, theme::GRAY));
+    p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, theme::gray()));
     let marks = ticks(pane.range.0, pane.range.1, f64::from(r.width()) / 90.0);
     for v in &marks.major {
         let x = pane.x(*v);
-        p.line_segment([pos2(x, r.bottom()), pos2(x, r.bottom() + 5.0)], Stroke::new(1.0, theme::GRAY));
+        p.line_segment([pos2(x, r.bottom()), pos2(x, r.bottom() + 5.0)], Stroke::new(1.0, theme::gray()));
         let text = format!("{v:.*}", marks.decimals);
-        p.text(pos2(x, r.bottom() + 6.0), Align2::CENTER_TOP, text, font.clone(), theme::TEXT);
+        p.text(pos2(x, r.bottom() + 6.0), Align2::CENTER_TOP, text, font.clone(), theme::text());
     }
     for v in &marks.minor {
         let x = pane.x(*v);
-        p.line_segment([pos2(x, r.bottom()), pos2(x, r.bottom() + 3.0)], Stroke::new(1.0, theme::GRAY));
+        p.line_segment([pos2(x, r.bottom()), pos2(x, r.bottom() + 3.0)], Stroke::new(1.0, theme::gray()));
     }
-    p.text(pos2(r.center().x, r.bottom() + 20.0), Align2::CENTER_TOP, unit, font.clone(), theme::GRAY);
+    p.text(pos2(r.center().x, r.bottom() + 20.0), Align2::CENTER_TOP, unit, font.clone(), theme::gray());
     for part in [0.0, 0.5, 1.0] {
         let y = pane.y(part * pane.top);
-        p.line_segment([pos2(r.left() - 4.0, y), pos2(r.left(), y)], Stroke::new(1.0, theme::GRAY));
+        p.line_segment([pos2(r.left() - 4.0, y), pos2(r.left(), y)], Stroke::new(1.0, theme::gray()));
         p.text(
             pos2(r.left() - 6.0, y),
             Align2::RIGHT_CENTER,
             format!("{:.0}%", part * 100.0),
             font.clone(),
-            theme::GRAY,
+            theme::gray(),
         );
     }
-    p.text(r.left_top() + vec2(4.0, 2.0), Align2::LEFT_TOP, title, FontId::proportional(12.0), theme::TEXT);
+    p.text(r.left_top() + vec2(4.0, 2.0), Align2::LEFT_TOP, title, FontId::proportional(12.0), theme::text());
     let top = format!("100% = {:.2e}", pane.top);
-    p.text(r.right_top() + vec2(-4.0, 2.0), Align2::RIGHT_TOP, top, font, theme::GRAY);
+    p.text(r.right_top() + vec2(-4.0, 2.0), Align2::RIGHT_TOP, top, font, theme::gray());
 }
 
 /// The scans between two times. Of a large file only the needed part is read.
@@ -572,7 +572,7 @@ impl BondSmith {
                 Align2::CENTER_CENTER,
                 text,
                 FontId::proportional(14.0),
-                theme::GRAY,
+                theme::gray(),
             );
             return;
         };
@@ -613,10 +613,10 @@ impl BondSmith {
         axes(p, pane, name, "time (min)");
         let clip = p.with_clip_rect(pane.rect.expand(1.0));
         let (a, b) = (pane.x(run.seen.time.0), pane.x(run.seen.time.1));
-        let mark = theme::SELECTION.gamma_multiply(if run.seen.is_mean() { 0.15 } else { 0.8 });
+        let mark = theme::selection().gamma_multiply(if run.seen.is_mean() { 0.15 } else { 0.8 });
         let band = Rect::from_x_y_ranges(a..=b.max(a + 1.5), pane.rect.y_range());
         clip.rect_filled(band, 0.0, mark);
-        clip.add(Shape::line(curve(x, y, pane), Stroke::new(1.2, theme::TRACE)));
+        clip.add(Shape::line(curve(x, y, pane), Stroke::new(1.2, theme::trace())));
         let most = run
             .ions
             .iter()
@@ -683,8 +683,8 @@ impl BondSmith {
             p.rect(
                 band,
                 0.0,
-                theme::SELECTION.gamma_multiply(0.12),
-                Stroke::new(1.0, theme::SELECTION),
+                theme::selection().gamma_multiply(0.12),
+                Stroke::new(1.0, theme::selection()),
                 StrokeKind::Inside,
             );
             if r.drag_stopped() {
@@ -709,7 +709,7 @@ impl BondSmith {
                     Align2::LEFT_BOTTOM,
                     text,
                     FontId::proportional(12.0),
-                    theme::SELECTION,
+                    theme::selection(),
                 );
             }
             return;
@@ -718,14 +718,14 @@ impl BondSmith {
         let near = (pane.value(at.x - 6.0), pane.value(at.x + 6.0));
         if let Some(&i) = run.seen.tops(near).first() {
             let (mz, height) = (run.seen.mz[i], run.seen.heights[i]);
-            p.circle_stroke(pos2(pane.x(mz), pane.y(height)), 4.0, Stroke::new(1.5, theme::SELECTION));
+            p.circle_stroke(pos2(pane.x(mz), pane.y(height)), 4.0, Stroke::new(1.5, theme::selection()));
             let text = format!("m/z {mz:.4}   {:.1}%", height / pane.top * 100.0);
             let place = pos2(at.x + 12.0, at.y.min(pane.rect.bottom() - 6.0));
-            let text = p.layout_no_wrap(text, FontId::proportional(12.0), theme::SELECTION);
+            let text = p.layout_no_wrap(text, FontId::proportional(12.0), theme::selection());
             let left = place.x.min(pane.rect.right() - text.size().x - 4.0);
             let back = Rect::from_min_size(pos2(left, place.y - text.size().y), text.size());
             p.rect_filled(back.expand(2.0), 2.0, Color32::from_white_alpha(230));
-            p.galley(back.min, text, theme::SELECTION);
+            p.galley(back.min, text, theme::selection());
             if r.clicked() && grip == Grip::Extract {
                 *extract = Some(mz);
             }
@@ -834,7 +834,7 @@ impl BondSmith {
             });
             ui.label(small("Compares the masses and heights of the isotopes with the spectrum shown."));
             if let Some(m) = &run.report {
-                let color = if m.passed { theme::INTEGRAL } else { theme::ERROR };
+                let color = if m.passed { theme::integral() } else { theme::error() };
                 let verdict = if m.passed { "fits" } else { "does not fit" };
                 ui.colored_label(
                     color,
@@ -911,7 +911,7 @@ fn seen_isotope(m: &IsotopePeakMatch) -> bool {
 
 /// Color of the n-th ion, never that of the whole chromatogram.
 fn ion_color(i: usize) -> Color32 {
-    theme::SERIES[1 + i % (theme::SERIES.len() - 1)]
+    theme::series()[1 + i % (theme::series().len() - 1)]
 }
 
 /// Write numbers at the highest places, leaving out those that would touch one that is there.
@@ -928,7 +928,7 @@ fn numbers(p: &Painter, pane: &Pane, all: impl Iterator<Item = (f64, f64, String
             Align2::CENTER_BOTTOM,
             text,
             FontId::proportional(11.0),
-            theme::TEXT,
+            theme::text(),
         );
     }
 }
@@ -944,7 +944,7 @@ fn spectrum(p: &Painter, run: &Run, pane: &Pane) {
     axes(p, pane, &format!("{time}{of}"), "m/z");
     let clip = p.with_clip_rect(pane.rect.expand(1.0));
     if s.line {
-        clip.add(Shape::line(curve(&s.mz, &s.heights, pane), Stroke::new(1.0, theme::TRACE)));
+        clip.add(Shape::line(curve(&s.mz, &s.heights, pane), Stroke::new(1.0, theme::trace())));
     } else {
         // Only the highest in each column of the screen.
         let mut columns: BTreeMap<i32, f64> = BTreeMap::new();
@@ -960,7 +960,7 @@ fn spectrum(p: &Painter, run: &Run, pane: &Pane) {
             let x = x as f32 / 2.0;
             clip.line_segment(
                 [pos2(x, pane.rect.bottom()), pos2(x, pane.y(h))],
-                Stroke::new(1.2, theme::TRACE),
+                Stroke::new(1.2, theme::trace()),
             );
         }
     }
@@ -971,7 +971,7 @@ fn spectrum(p: &Painter, run: &Run, pane: &Pane) {
         let unit = best.map_or(pane.top / 100.0, |q| q.observed_intensity / q.theoretical_intensity);
         for q in m.peak_matches.iter().filter(|q| seen_isotope(q)) {
             let at = pos2(pane.x(q.theoretical_mz), pane.y((q.theoretical_intensity * unit).min(pane.top)));
-            clip.circle(at, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::NEGATIVE));
+            clip.circle(at, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::negative()));
         }
     }
     let tops = s.tops(pane.range);

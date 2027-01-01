@@ -109,11 +109,14 @@ fn mesh(frame: &ContourFrame2D, f: &Frame2) -> Mesh {
     let mut mesh = Mesh::default();
     let count = frame.levels.iter().filter(|l| l.is_positive).count().max(1);
     for (i, level) in frame.levels.iter().enumerate() {
-        // Higher contours are darker.
+        // Higher contours stand out more from the paper.
         #[allow(clippy::cast_precision_loss)]
         let up = (i % count) as f32 / count as f32;
-        let color = if level.is_positive { theme::POSITIVE } else { theme::NEGATIVE };
-        let color = color.lerp_to_gamma(Color32::from_rgb(0x10, 0x18, 0x28), up * 0.75);
+        let color = if level.is_positive { theme::positive() } else { theme::negative() };
+        let color = color.lerp_to_gamma(
+            if theme::is_dark() { Color32::WHITE } else { Color32::from_rgb(0x10, 0x18, 0x28) },
+            up * 0.75,
+        );
         for s in &level.segments {
             let a = f.at(f64::from(s[0]), f64::from(s[1]));
             let b = f.at(f64::from(s[2]), f64::from(s[3]));
@@ -303,21 +306,21 @@ fn top_at(f: &Frame2, s: &Loaded2DSession, at: Pos2) -> Option<CrossPeak2DDto> {
 }
 
 fn axes(p: &Painter, f: &Frame2, s: &Loaded2DSession) {
-    let (font, line) = (FontId::proportional(11.0), Stroke::new(1.0, theme::GRAY));
+    let (font, line) = (FontId::proportional(11.0), Stroke::new(1.0, theme::gray()));
     p.rect_stroke(f.rect, 0.0, line, StrokeKind::Outside);
     let v = f.view;
     let t = scale::ticks(v.f2.right, v.f2.left, f64::from(f.rect.width()) / 80.0);
     let y = f.rect.bottom();
     for &ppm in &t.major {
         let x = f.at(ppm, v.f1.left).x;
-        p.vline(x, f.rect.y_range(), Stroke::new(1.0, theme::LIGHT));
+        p.vline(x, f.rect.y_range(), Stroke::new(1.0, theme::light()));
         p.vline(x, y..=y + 5.0, line);
         p.text(
             pos2(x, y + 7.0),
             Align2::CENTER_TOP,
             format!("{ppm:.*}", t.decimals),
             font.clone(),
-            theme::TEXT,
+            theme::text(),
         );
     }
     let name = |n: &str, axis| format!("{axis} {} (ppm)", scale::nucleus(n));
@@ -326,30 +329,30 @@ fn axes(p: &Painter, f: &Frame2, s: &Loaded2DSession) {
         Align2::CENTER_TOP,
         name(&s.f2_nucleus, "F2"),
         font.clone(),
-        theme::GRAY,
+        theme::gray(),
     );
     let t = scale::ticks(v.f1.right, v.f1.left, f64::from(f.rect.height()) / 50.0);
     let x = f.rect.right();
     for &ppm in &t.major {
         let y = f.at(v.f2.left, ppm).y;
-        p.hline(f.rect.x_range(), y, Stroke::new(1.0, theme::LIGHT));
+        p.hline(f.rect.x_range(), y, Stroke::new(1.0, theme::light()));
         p.hline(x..=x + 5.0, y, line);
         p.text(
             pos2(x + 7.0, y),
             Align2::LEFT_CENTER,
             format!("{ppm:.*}", t.decimals),
             font.clone(),
-            theme::TEXT,
+            theme::text(),
         );
     }
-    let galley = p.layout_no_wrap(name(&s.f1_nucleus, "F1"), font, theme::GRAY);
+    let galley = p.layout_no_wrap(name(&s.f1_nucleus, "F1"), font, theme::gray());
     let at = pos2(x + 38.0, f.rect.center().y + galley.size().x / 2.0);
-    p.add(egui::epaint::TextShape::new(at, galley, theme::GRAY).with_angle(-std::f32::consts::FRAC_PI_2));
+    p.add(egui::epaint::TextShape::new(at, galley, theme::gray()).with_angle(-std::f32::consts::FRAC_PI_2));
 }
 
 fn diagonal(p: &Painter, f: &Frame2, s: &Loaded2DSession) {
     if s.f1_nucleus == s.f2_nucleus && !s.experiment_type.to_ascii_uppercase().contains("JRES") {
-        let (v, line) = (f.view, Stroke::new(1.0, theme::LINE));
+        let (v, line) = (f.view, Stroke::new(1.0, theme::line()));
         let (a, b) = (v.f2.left.max(v.f1.left), v.f2.right.min(v.f1.right));
         p.line_segment([f.at(a, a), f.at(b, b)], line);
     }
@@ -384,7 +387,7 @@ fn projections(app: &BondSmith, p: &Painter, f: &Frame2, s: &Loaded2DSession, al
                 }
             })
             .collect();
-        p.with_clip_rect(all).add(Shape::line(line, Stroke::new(1.0, theme::TRACE)));
+        p.with_clip_rect(all).add(Shape::line(line, Stroke::new(1.0, theme::trace())));
     };
     let (x, v) = own(&s.f2_nucleus).unwrap_or((&d.f2_ppm_axis, top));
     draw(x, v, f.view.f2, true);
@@ -399,13 +402,19 @@ fn labels(p: &Painter, f: &Frame2, s: &Loaded2DSession) {
         .filter(|k| f.view.f2.contains(k.f2_ppm) && f.view.f1.contains(k.f1_ppm))
         .collect();
     for k in &seen {
-        let (at, line) = (f.at(k.f2_ppm, k.f1_ppm), Stroke::new(1.2, theme::PEAK));
+        let (at, line) = (f.at(k.f2_ppm, k.f1_ppm), Stroke::new(1.2, theme::peak()));
         p.line_segment([at - vec2(4.0, 0.0), at + vec2(4.0, 0.0)], line);
         p.line_segment([at - vec2(0.0, 4.0), at + vec2(0.0, 4.0)], line);
         // Numbers only when there is room to read them.
         if seen.len() <= 40 {
             let text = format!("{:.2}, {:.1}", k.f2_ppm, k.f1_ppm);
-            p.text(at + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, text, FontId::proportional(10.0), theme::PEAK);
+            p.text(
+                at + vec2(6.0, -6.0),
+                Align2::LEFT_BOTTOM,
+                text,
+                FontId::proportional(10.0),
+                theme::peak(),
+            );
         }
     }
 }
@@ -419,12 +428,12 @@ fn in_hand(app: &BondSmith, p: &Painter, all: &Painter, f: &Frame2, s: &Loaded2D
         p.rect(
             b,
             0.0,
-            theme::SELECTION.gamma_multiply(0.12),
-            Stroke::new(1.0, theme::SELECTION),
+            theme::selection().gamma_multiply(0.12),
+            Stroke::new(1.0, theme::selection()),
             StrokeKind::Inside,
         );
     }
-    let line = Stroke::new(1.0, theme::LINE);
+    let line = Stroke::new(1.0, theme::line());
     p.vline(at.x, f.rect.y_range(), line);
     p.hline(f.rect.x_range(), at.y, line);
     let (f2, f1) = f.ppm(at);
@@ -433,7 +442,7 @@ fn in_hand(app: &BondSmith, p: &Painter, all: &Painter, f: &Frame2, s: &Loaded2D
     let v = d.real.get(row * d.cols_f2 + col).copied().unwrap_or(0.0);
     let text = format!("F2 {f2:.3}\nF1 {f1:.2}\n{:.0}\u{d7} noise", v / d.noise_sigma.max(1e-12));
     let corner = pos2(f.rect.left() - PROJECTION, f.rect.top() - PROJECTION);
-    all.text(corner, Align2::LEFT_TOP, text, FontId::proportional(11.0), theme::TEXT);
+    all.text(corner, Align2::LEFT_TOP, text, FontId::proportional(11.0), theme::text());
 }
 
 #[cfg(test)]

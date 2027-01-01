@@ -586,14 +586,117 @@ fn moving_an_atom_keeps_it_under_the_pointer() {
     push(&mut h, "C6");
     let middle = h.state().sketch.frame.unwrap().rect.center();
     click(&mut h, middle);
-    push(&mut h, "Move");
-    let p = atom(&h, 0);
+    push(&mut h, "Select");
+    let (p, other) = (atom(&h, 0), atom(&h, 3));
+    click(&mut h, p);
     drag(&mut h, p, p + vec2(30.0, -20.0));
     assert!((atom(&h, 0) - p - vec2(30.0, -20.0)).length() < 1.0);
+    assert!((atom(&h, 3) - other).length() < 0.1, "only what is selected");
+    // What is not selected goes with all of its molecule.
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    let p = atom(&h, 1);
+    drag(&mut h, p, p + vec2(10.0, 15.0));
+    assert!((atom(&h, 3) - other - vec2(10.0, 15.0)).length() < 1.0);
     // The paper.
     let (p, other) = (middle + vec2(200.0, 200.0), atom(&h, 3));
-    drag(&mut h, p, p + vec2(-50.0, 10.0));
+    drag_with(&mut h, p, p + vec2(-50.0, 10.0), PointerButton::Secondary);
     assert!((atom(&h, 3) - other - vec2(-50.0, 10.0)).length() < 12.0);
+    assert_eq!(h.state().engine.scene.atoms.len(), 6);
+}
+
+fn event(h: &mut Window, e: egui::Event) {
+    h.event(e);
+    h.run_steps(3);
+}
+
+#[test]
+fn many_atoms_are_selected_moved_turned_and_copied() {
+    let mut h = window();
+    push(&mut h, "Draw");
+    h.state_mut().sketch.typed = "CCO.c1ccccc1".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    push(&mut h, "Select");
+    let count = |h: &Window| {
+        let w = &h.state().sketch.selection.what;
+        (w.atoms.len(), w.bonds.len())
+    };
+    let all: Vec<Pos2> = (0..9).map(|i| atom(&h, i)).collect();
+    let round = egui::Rect::from_points(&all[3..]).expand(8.0);
+    drag(&mut h, round.min, round.max);
+    assert_eq!(count(&h), (6, 6), "the ring, and nothing of ethanol");
+    let p = all[0];
+    h.event(egui::Event::PointerMoved(p));
+    for pressed in [true, false] {
+        h.event_modifiers(
+            egui::Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Modifiers::SHIFT,
+        );
+        h.step();
+    }
+    h.run_steps(2);
+    assert_eq!(count(&h), (7, 6), "shift adds");
+
+    // Another box takes its place. The ring is moved, and turned by its handle.
+    drag(&mut h, round.min, round.max);
+    let p = all[3];
+    drag(&mut h, p, p + vec2(40.0, 30.0));
+    assert!((atom(&h, 5) - all[5] - vec2(40.0, 30.0)).length() < 1.0);
+    assert!((atom(&h, 0) - all[0]).length() < 0.1);
+    let ring: Vec<Pos2> = (3..9).map(|i| atom(&h, i)).collect();
+    let middle = egui::Rect::from_points(&ring).center();
+    let knob = {
+        let s = h.state();
+        bondsmith_egui::select::handle(&s.engine.scene, &s.sketch.selection.what, &s.sketch.frame.unwrap())
+            .unwrap()
+    };
+    let far = (knob - middle).length();
+    drag(&mut h, knob, middle + vec2(far, 0.0));
+    let turned = (atom(&h, 3) - middle).angle() - (ring[0] - middle).angle();
+    let quarter = (turned.to_degrees() - 90.0).rem_euclid(360.0);
+    assert!(quarter.min(360.0 - quarter) < 0.5, "a quarter to the right: {quarter}");
+
+    // Copied and pasted; the text that goes along is a SMILES.
+    event(&mut h, egui::Event::Copy);
+    event(&mut h, egui::Event::Paste("c1ccccc1".into()));
+    assert_eq!(formula(&h), "C14H18O", "{:?}", h.state().error);
+    assert_eq!(count(&h), (6, 6), "the copy is selected");
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(formula(&h), "C8H12O");
+    undo(&mut h);
+    assert_eq!(formula(&h), "C14H18O");
+    // From elsewhere.
+    event(&mut h, egui::Event::Paste("CC#N".into()));
+    assert_eq!(formula(&h), "C16H21NO");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    assert_eq!(count(&h).0, h.state().engine.scene.atoms.len());
+}
+
+#[test]
+fn bonds_are_made_wavy_dative_and_undercut() {
+    use chem_model::BondStereo;
+    let mut h = window();
+    push(&mut h, "Draw");
+    h.state_mut().sketch.typed = "CC".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    push(&mut h, "Bond");
+    for (name, look) in
+        [("Wavy", BondStereo::Wavy), ("Dative", BondStereo::Dashed), ("Undercut", BondStereo::FrontUndercut)]
+    {
+        push(&mut h, name);
+        let p = atom(&h, 0) + (atom(&h, 1) - atom(&h, 0)) / 2.0;
+        click(&mut h, p);
+        assert_eq!(h.state().engine.scene.bonds[0].stereo, look, "{:?}", h.state().error);
+    }
 }
 
 #[test]
@@ -1065,4 +1168,27 @@ fn no_tool_stays_in_hand_unseen() {
     h.key_press(Key::P);
     h.run_steps(2);
     assert_eq!(h.state().tool, Tool::Zoom);
+}
+
+#[test]
+fn the_dark_theme_changes_the_window_and_not_the_figures() {
+    let folder = Folder::new("dark");
+    let mut h = opened();
+    let figures = |h: &mut Window, name: &str| {
+        let (a, b) = (folder.0.join(format!("{name}.svg")), folder.0.join(format!("{name}-mol.svg")));
+        h.state_mut().export_figure(&a);
+        h.state_mut().finish();
+        h.state_mut().export_structure(&b);
+        (std::fs::read_to_string(a).unwrap(), std::fs::read_to_string(b).unwrap())
+    };
+    h.state_mut().sketch.typed = "CCO".into();
+    h.state_mut().draw_typed();
+    h.run_steps(3);
+    let light = figures(&mut h, "light");
+    push(&mut h, "Dark theme");
+    assert!(h.ctx.style_of(h.ctx.theme()).visuals.dark_mode);
+    assert!(figures(&mut h, "dark") == light, "figures are for paper");
+    push(&mut h, "Light theme");
+    assert!(!h.ctx.style_of(h.ctx.theme()).visuals.dark_mode);
+    bondsmith_egui::theme::look(&h.ctx.clone(), false);
 }

@@ -125,7 +125,7 @@ impl BondSmith {
             if settle && let Some(phase) = self.hand.phase {
                 view1d::set_phase(self, phase);
             }
-            if button(ui, "Auto-Phase", Look::PLAIN).clicked() {
+            if button(ui, "Auto-Phase", Look::plain()).clicked() {
                 self.act(bondsmith_engine::EngineCore::run_auto_phase);
             }
 
@@ -171,7 +171,7 @@ impl BondSmith {
                     ..Default::default()
                 });
             }
-            if button(ui, "Click a peak...", Look::PLAIN).clicked() {
+            if button(ui, "Click a peak...", Look::plain()).clicked() {
                 self.take(Tool::Reference);
             }
         });
@@ -179,7 +179,7 @@ impl BondSmith {
             ui.label(small(format!("First set by the solvent, {} at {ppm:.2} ppm.", o.solvent)));
         }
         ui.add_space(10.0);
-        let again = wide(ui, "Start Over from the FID", Look::PLAIN)
+        let again = wide(ui, "Start Over from the FID", Look::plain())
             .on_hover_text("Process again from the FID, without your changes");
         if again.clicked() {
             self.reprocess(UpdateRecipeRequest { restart: true, ..Default::default() });
@@ -256,7 +256,7 @@ impl BondSmith {
 
     pub(crate) fn peaks1(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if button(ui, "Pick Peaks on Screen", Look::PLAIN).clicked() {
+            if button(ui, "Pick Peaks on Screen", Look::plain()).clicked() {
                 let span = self.view1.span;
                 if let Some(p) = self.engine.bruker.as_ref().map(|b| &b.processed) {
                     let (from, to) = p.frame_range(span.left, span.right, 1);
@@ -267,7 +267,7 @@ impl BondSmith {
                 }
             }
             let some = !self.peaks.is_empty();
-            if ui.add_enabled_ui(some, |ui| button(ui, "Remove All", Look::PLAIN)).inner.clicked() {
+            if ui.add_enabled_ui(some, |ui| button(ui, "Remove All", Look::plain())).inner.clicked() {
                 let before = self.engine.undo_stack.len();
                 for p in self.peaks.clone() {
                     self.act(|e| e.delete_manual_peak(&p.id));
@@ -313,7 +313,7 @@ impl BondSmith {
             let field =
                 egui::TextEdit::singleline(&mut self.forms.protons).desired_width(40.0).hint_text("# H");
             ui.add(field).on_hover_text("Hydrogens in all, if known. The integrals then add up to it.");
-            if wide(ui, "Auto-Pick Multiplets", Look::MAIN).clicked() {
+            if wide(ui, "Auto-Pick Multiplets", Look::main()).clicked() {
                 self.analyze_all(self.forms.protons());
             }
         });
@@ -479,10 +479,10 @@ impl BondSmith {
         match self.engine.draft_experimental(self.forms.style) {
             Ok(text) => {
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, "Copy Experimental", Look::MAIN).clicked() {
+                    if button(ui, "Copy Experimental", Look::main()).clicked() {
                         self.copy_report(ui.ctx());
                     }
-                    if button(ui, "Export Spectrum...", Look::PLAIN)
+                    if button(ui, "Export Spectrum...", Look::plain())
                         .on_hover_text("As on screen, as SVG or PDF")
                         .clicked()
                     {
@@ -490,7 +490,7 @@ impl BondSmith {
                     }
                 });
                 let f =
-                    egui::Frame::new().fill(egui::Color32::WHITE).stroke(egui::Stroke::new(1.0, theme::LINE));
+                    egui::Frame::new().fill(theme::raised()).stroke(egui::Stroke::new(1.0, theme::line()));
                 f.corner_radius(7).inner_margin(8.0).show(ui, |ui| {
                     ui.add(egui::Label::new(text).wrap().selectable(true));
                 });
@@ -527,12 +527,12 @@ impl BondSmith {
     pub(crate) fn analyze(&mut self, ui: &mut Ui) {
         heading(ui, "Trace Impurities (Fulmer)");
         ui.horizontal(|ui| {
-            if button(ui, "Look for known ones", Look::PLAIN).clicked() {
+            if button(ui, "Look for known ones", Look::plain()).clicked() {
                 let found = self.act(|e| e.detect_active_fulmer_impurities(None));
                 self.impurities = found.unwrap_or_default();
                 self.message = format!("{} found", self.impurities.len());
             }
-            if !self.impurities.is_empty() && button(ui, "Clear", Look::PLAIN).clicked() {
+            if !self.impurities.is_empty() && button(ui, "Clear", Look::plain()).clicked() {
                 self.impurities.clear();
             }
         });
@@ -549,7 +549,7 @@ impl BondSmith {
         heading(ui, "Line-Shape Deconvolution");
         match &self.fit {
             None => {
-                if button(ui, "Drag across peaks...", Look::PLAIN).clicked() {
+                if button(ui, "Drag across peaks...", Look::plain()).clicked() {
                     self.take(Tool::Fit);
                 }
             }
@@ -568,7 +568,7 @@ impl BondSmith {
                         ui.end_row();
                     }
                 });
-                if button(ui, "Clear Fit", Look::PLAIN).clicked() {
+                if button(ui, "Clear Fit", Look::plain()).clicked() {
                     self.fit = None;
                 }
             }
@@ -748,7 +748,7 @@ impl BondSmith {
                 go = true;
             }
         });
-        if !r.magnitude_mode && button(ui, "Auto-Phase", Look::PLAIN).clicked() {
+        if !r.magnitude_mode && button(ui, "Auto-Phase", Look::plain()).clicked() {
             self.phase2();
             return;
         }
@@ -818,7 +818,7 @@ impl BondSmith {
 
     pub(crate) fn peaks2(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if button(ui, "Pick Peaks", Look::MAIN)
+            if button(ui, "Pick Peaks", Look::main())
                 .on_hover_text("Everything above the lowest contour")
                 .clicked()
             {
@@ -833,7 +833,7 @@ impl BondSmith {
                 };
                 self.work2("Picking peaks", move |e| nmr_pick_2d_peaks_impl(&request, &e.v05).map(|_| ()));
             }
-            if button(ui, "Remove All", Look::PLAIN).clicked() {
+            if button(ui, "Remove All", Look::plain()).clicked() {
                 self.act2(|e| nmr_clear_2d_peaks_impl(&e.v05));
             }
         });

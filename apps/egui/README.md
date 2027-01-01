@@ -38,7 +38,7 @@ BondSmith itself.
 - **2D**: contours, projections from the 1D spectra of the study, phase, window functions, size,
   linear prediction, cleaning, cross peaks.
 - **Structures**: drawn by hand, or from a name or SMILES; arrows, frames, stamps and captions for
-  schemes; journal styles; formula, masses and properties; export.
+  schemes; selecting with a box or lasso to move, turn, mirror, align and copy; journal styles; formula, masses and properties; export.
 - **Assignment**: pick a signal, click its atoms. Suggestions come from estimated shifts, and are
   a place to start, not a proof.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
@@ -62,10 +62,9 @@ left out of integrals and suggestions there.
 
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
-- Select several atoms at once. Wavy, dative and undercut bonds.
 - These parts of the desktop program, which are shown in their places but cannot be used: Open
-  Lookup, the AI copilot, CASE, Supporting Information, the 3D view, series and kinetics, batch
-  processing, and the dark theme. Left out altogether: stoichiometry, chiral HPLC, adductomics,
+  Lookup, the AI copilot, CASE, Supporting Information, the 3D view, series and kinetics, and batch
+  processing. Left out altogether: stoichiometry, chiral HPLC, adductomics,
   and copying as PDF or for Office.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.

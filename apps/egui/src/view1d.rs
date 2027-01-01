@@ -657,21 +657,27 @@ fn axis(p: &Painter, f: &Frame, app: &BondSmith) {
     let (y, s) = (f.rect.bottom() + strip(app), f.view.span);
     let t = scale::ticks(s.right, s.left, f64::from(f.rect.width()) / 80.0);
     for &v in &t.major {
-        p.vline(f.x(v), f.rect.y_range(), Stroke::new(1.0, theme::GRID));
+        p.vline(f.x(v), f.rect.y_range(), Stroke::new(1.0, theme::grid()));
     }
-    p.hline(f.rect.x_range(), y, Stroke::new(1.0, theme::AXIS));
+    p.hline(f.rect.x_range(), y, Stroke::new(1.0, theme::axis()));
     for &v in &t.minor {
-        p.vline(f.x(v), y..=y + 3.0, Stroke::new(1.0, theme::STRONG_LINE));
+        p.vline(f.x(v), y..=y + 3.0, Stroke::new(1.0, theme::strong_line()));
     }
     for &v in &t.major {
-        p.vline(f.x(v), y..=y + 6.0, Stroke::new(1.0, theme::AXIS));
+        p.vline(f.x(v), y..=y + 6.0, Stroke::new(1.0, theme::axis()));
         // No minus before a zero.
         let text = format!("{:.*}", t.decimals, if v.abs() < 1e-9 { 0.0 } else { v });
-        p.text(pos2(f.x(v), y + 7.0), Align2::CENTER_TOP, text, Face::Mono.size(10.5), theme::AXIS_TEXT);
+        p.text(pos2(f.x(v), y + 7.0), Align2::CENTER_TOP, text, Face::Mono.size(10.5), theme::axis_text());
     }
     let name = app.one.as_ref().map_or(String::new(), |o| scale::nucleus(&o.nucleus));
     let at = pos2(f.rect.right(), y + 21.0);
-    p.text(at, Align2::RIGHT_TOP, format!("{name}  \u{3b4} (ppm)"), Face::Mono.size(10.5), theme::AXIS_TEXT);
+    p.text(
+        at,
+        Align2::RIGHT_TOP,
+        format!("{name}  \u{3b4} (ppm)"),
+        Face::Mono.size(10.5),
+        theme::axis_text(),
+    );
 }
 
 /// Heights of the lowest and highest point in each of `bins` strips as one line, which enters
@@ -725,7 +731,7 @@ fn this(app: &BondSmith, p: &Painter, f: &Frame, pixels: f32) {
         let (left, right) = (f.x(s.ppm_at(from as f64)), f.x(s.ppm_at(to as f64)));
         zigzag(&bins, f, left, (right - left) / count as f32)
     };
-    p.add(Shape::line(line, Stroke::new(1.1, theme::TRACE)));
+    p.add(Shape::line(line, Stroke::new(1.1, theme::trace())));
 }
 
 /// Spectra shown together with it, each as high as this one.
@@ -738,7 +744,7 @@ fn others(app: &BondSmith, p: &Painter, f: &Frame) {
     let mine = f.view.largest;
     for (i, t) in shown.iter().enumerate() {
         let most = t.intensities.iter().fold(0.0_f64, |m, v| m.max(v.abs())).max(1e-12);
-        let color = theme::SERIES[(i + 1) % theme::SERIES.len()];
+        let color = theme::series()[(i + 1) % theme::series().len()];
         #[allow(clippy::cast_precision_loss)]
         let up = match app.together {
             Together::Overlay => 0.0,
@@ -768,16 +774,18 @@ fn peaks(app: &BondSmith, p: &Painter, f: &Frame) {
     let places = spread(&all.iter().map(|k| f.x(k.ppm)).collect::<Vec<_>>(), 13.0, f.rect);
     for (k, x) in all.iter().zip(places) {
         let (px, py) = (f.x(k.ppm), f.y(k.intensity));
-        let stroke = Stroke::new(0.8, theme::PEAK.gamma_multiply(0.6));
+        let stroke = Stroke::new(0.8, theme::peak().gamma_multiply(0.6));
         let knee = top + 34.0;
         p.line_segment([pos2(x, knee), pos2(px, knee + 10.0)], stroke);
         if py > knee + 14.0 {
             p.line_segment([pos2(px, knee + 10.0), pos2(px, (py - 4.0).min(f.rect.bottom()))], stroke);
         }
         let digits = if app.one.as_ref().is_some_and(|o| o.nucleus == "1H") { 3 } else { 2 };
-        let galley = p.layout_no_wrap(format!("{:.digits$}", k.ppm), font.clone(), theme::PEAK);
+        let galley = p.layout_no_wrap(format!("{:.digits$}", k.ppm), font.clone(), theme::peak());
         let at = pos2(x - galley.size().y / 2.0, knee - 2.0);
-        p.add(egui::epaint::TextShape::new(at, galley, theme::PEAK).with_angle(-std::f32::consts::FRAC_PI_2));
+        p.add(
+            egui::epaint::TextShape::new(at, galley, theme::peak()).with_angle(-std::f32::consts::FRAC_PI_2),
+        );
     }
 }
 
@@ -859,7 +867,7 @@ fn integrals(app: &BondSmith, p: &Painter, f: &Frame) {
         let on = app.selected.as_deref() == Some(&m.id);
         if editing {
             let band = Rect::from_x_y_ranges(left..=right, f.rect.y_range());
-            p.rect_filled(band, 0.0, theme::INTEGRAL.gamma_multiply(if on { 0.10 } else { 0.05 }));
+            p.rect_filled(band, 0.0, theme::integral().gamma_multiply(if on { 0.10 } else { 0.05 }));
         }
         let k = |ppm: f64| ((s.offset_ppm - ppm) / s.sw_ppm * n as f64).clamp(0.0, (n - 1) as f64);
         let moved = (hi - m.ppm_high).abs() + (lo - m.ppm_low).abs() > 0.0;
@@ -878,12 +886,12 @@ fn integrals(app: &BondSmith, p: &Painter, f: &Frame) {
             .enumerate()
             .map(|(i, v)| pos2(left + (right - left) * i as f32 / steps as f32, base - (v * unit) as f32))
             .collect();
-        p.add(Shape::line(line, Stroke::new(1.3, theme::INTEGRAL)));
+        p.add(Shape::line(line, Stroke::new(1.3, theme::integral())));
         if editing {
             for x in [left, right] {
-                p.vline(x, f.rect.y_range(), Stroke::new(1.0, theme::INTEGRAL.gamma_multiply(0.5)));
+                p.vline(x, f.rect.y_range(), Stroke::new(1.0, theme::integral().gamma_multiply(0.5)));
                 let grip = Rect::from_center_size(pos2(x, base + 14.0), vec2(6.0, 18.0));
-                p.rect(grip, 2.0, Color32::WHITE, Stroke::new(1.0, theme::INTEGRAL), StrokeKind::Inside);
+                p.rect(grip, 2.0, theme::raised(), Stroke::new(1.0, theme::integral()), StrokeKind::Inside);
             }
         }
         if !editing {
@@ -892,13 +900,13 @@ fn integrals(app: &BondSmith, p: &Painter, f: &Frame) {
         }
         let badge = integral_badge(app, f, m);
         let under = f.rect.bottom() - 22.0;
-        p.line_segment([pos2(left, under), pos2(right, under)], Stroke::new(1.0, theme::INTEGRAL));
+        p.line_segment([pos2(left, under), pos2(right, under)], Stroke::new(1.0, theme::integral()));
         if badge == Rect::NOTHING {
             continue;
         }
-        let fill = if on { theme::INTEGRAL } else { Color32::WHITE };
-        p.rect(badge, 3.0, fill, Stroke::new(1.0, theme::INTEGRAL), StrokeKind::Inside);
-        let ink = if on { Color32::WHITE } else { theme::INTEGRAL };
+        let fill = if on { theme::integral() } else { theme::paper() };
+        p.rect(badge, 3.0, fill, Stroke::new(1.0, theme::integral()), StrokeKind::Inside);
+        let ink = if on { theme::paper() } else { theme::integral() };
         let text = m.n_h.map_or_else(|| "?".into(), |v| format!("{v:.2}"));
         p.text(badge.center(), Align2::CENTER_CENTER, text, FontId::proportional(11.0), ink);
     }
@@ -906,15 +914,15 @@ fn integrals(app: &BondSmith, p: &Painter, f: &Frame) {
     plain.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (y, mut ends) = (floor - 18.0, [f32::MIN; 2]);
     for (_, left, right, h) in plain {
-        let stroke = Stroke::new(1.0, theme::INTEGRAL);
+        let stroke = Stroke::new(1.0, theme::integral());
         p.hline(left..=right, y, stroke);
         for x in [left, right] {
-            p.vline(x, y - 2.5..=y + 2.5, Stroke::new(2.5, theme::INTEGRAL));
+            p.vline(x, y - 2.5..=y + 2.5, Stroke::new(2.5, theme::integral()));
         }
         let text = p.layout_no_wrap(
             h.map_or_else(|| "?".into(), |v| format!("{v:.1}")),
             Face::MonoBold.size(11.0),
-            theme::TEXT,
+            theme::text(),
         );
         let half = text.size().x / 2.0;
         let x = f32::midpoint(left, right);
@@ -922,7 +930,7 @@ fn integrals(app: &BondSmith, p: &Painter, f: &Frame) {
         // Without any room left out: it is in the table, and there after zooming in.
         let Some(row) = (0..2).find(|i| free(*i)) else { continue };
         ends[row] = x + half;
-        p.galley(pos2(x - half, if row == 0 { y + 3.0 } else { y - 16.0 }), text, theme::TEXT);
+        p.galley(pos2(x - half, if row == 0 { y + 3.0 } else { y - 16.0 }), text, theme::text());
     }
 }
 
@@ -962,9 +970,9 @@ fn bands(app: &BondSmith, p: &Painter, f: &Frame) {
             continue;
         }
         let ink = match (on, linked) {
-            (true, _) => theme::SELECTION,
-            (_, true) => theme::OK,
-            _ => theme::AXIS_TEXT,
+            (true, _) => theme::selection(),
+            (_, true) => theme::ok(),
+            _ => theme::axis_text(),
         };
         let (px, top) = (f.x(m.ppm_center), f.rect.top() + 2.0);
         let galley = p.layout_no_wrap(format!("{:.2}", m.ppm_center), Face::MonoBold.size(11.0), ink);
@@ -995,10 +1003,10 @@ fn estimates(app: &mut BondSmith, p: &Painter, f: &Frame) {
     let (top, bottom) = (f.rect.bottom(), f.rect.bottom() + high);
     let low = bottom - 3.0;
     let back = Rect::from_x_y_ranges(f.rect.x_range(), top..=bottom);
-    p.rect_filled(back, 0.0, Color32::from_rgb(0xf8, 0xf7, 0xfe));
+    p.rect_filled(back, 0.0, theme::soft(0x00f8_f7fe));
     p.extend(Shape::dashed_line(
         &[back.left_top(), back.right_top()],
-        Stroke::new(1.0, theme::STRONG_LINE),
+        Stroke::new(1.0, theme::strong_line()),
         3.0,
         3.0,
     ));
@@ -1013,18 +1021,18 @@ fn estimates(app: &mut BondSmith, p: &Painter, f: &Frame) {
         line.push(pos2(x, low - 26.0 * y));
         x += 1.0;
     }
-    p.add(Shape::line(line, Stroke::new(1.0, theme::ESTIMATE.gamma_multiply(0.6))));
+    p.add(Shape::line(line, Stroke::new(1.0, theme::estimate().gamma_multiply(0.6))));
     for e in &all {
         let x = f.x(e.shift_ppm);
-        p.vline(x, low - 26.0..=low, Stroke::new(1.3, theme::ESTIMATE));
-        p.circle_filled(pos2(x, low - 26.0), 1.8, theme::ESTIMATE);
+        p.vline(x, low - 26.0..=low, Stroke::new(1.3, theme::estimate()));
+        p.circle_filled(pos2(x, low - 26.0), 1.8, theme::estimate());
     }
     p.text(
         back.left_top() + vec2(5.0, 3.0),
         Align2::LEFT_TOP,
         format!("Pred {name}"),
         Face::MonoBold.size(9.5),
-        theme::ESTIMATE,
+        theme::estimate(),
     );
 }
 
@@ -1039,15 +1047,15 @@ fn multiplets(app: &BondSmith, p: &Painter, f: &Frame) {
             continue;
         }
         let on = app.selected.as_deref() == Some(&m.id);
-        let fill = if on { Color32::from_rgb(0xe9, 0xdf, 0xf3) } else { Color32::WHITE };
-        p.rect(r, 3.0, fill, Stroke::new(1.0, theme::MULTIPLET), StrokeKind::Inside);
+        let fill = if on { theme::soft(0x00e9_dff3) } else { theme::paper() };
+        p.rect(r, 3.0, fill, Stroke::new(1.0, theme::multiplet()), StrokeKind::Inside);
         let first = format!("{} ({})", m.label.as_deref().unwrap_or("?"), m.multiplicity);
         p.text(
             r.center_top() + vec2(0.0, 3.0),
             Align2::CENTER_TOP,
             first,
             FontId::proportional(11.0),
-            theme::MULTIPLET,
+            theme::multiplet(),
         );
         let second = format!("{:.2}", m.ppm_center);
         p.text(
@@ -1055,7 +1063,7 @@ fn multiplets(app: &BondSmith, p: &Painter, f: &Frame) {
             Align2::CENTER_TOP,
             second,
             FontId::proportional(11.0),
-            theme::MULTIPLET,
+            theme::multiplet(),
         );
         let atoms = app.assigned(&m.id);
         if !atoms.is_empty() {
@@ -1066,13 +1074,13 @@ fn multiplets(app: &BondSmith, p: &Painter, f: &Frame) {
                 Align2::CENTER_TOP,
                 few,
                 FontId::proportional(11.0),
-                theme::INTEGRAL,
+                theme::integral(),
             );
         }
         let (x, y) = (f.x(m.ppm_center), r.bottom());
-        p.line_segment([pos2(r.center().x, y), pos2(x, y + 14.0)], Stroke::new(0.8, theme::MULTIPLET));
+        p.line_segment([pos2(r.center().x, y), pos2(x, y + 14.0)], Stroke::new(0.8, theme::multiplet()));
         for &ppm in m.lines_ppm.iter().filter(|_| app.tool == Tool::Multiplets || on) {
-            p.vline(f.x(ppm), y + 14.0..=y + 24.0, Stroke::new(1.0, theme::MULTIPLET));
+            p.vline(f.x(ppm), y + 14.0..=y + 24.0, Stroke::new(1.0, theme::multiplet()));
         }
     }
 }
@@ -1083,7 +1091,7 @@ fn fitted(app: &BondSmith, p: &Painter, f: &Frame) {
             let x = f.x(k.observed_ppm);
             p.add(Shape::dashed_line(
                 &[pos2(x, f.base()), pos2(x, f.rect.top() + 90.0)],
-                Stroke::new(1.0, theme::NEGATIVE),
+                Stroke::new(1.0, theme::negative()),
                 4.0,
                 4.0,
             ));
@@ -1092,7 +1100,7 @@ fn fitted(app: &BondSmith, p: &Painter, f: &Frame) {
                 Align2::LEFT_TOP,
                 &m.short_name,
                 FontId::proportional(11.0),
-                theme::NEGATIVE,
+                theme::negative(),
             );
         }
     }
@@ -1102,9 +1110,9 @@ fn fitted(app: &BondSmith, p: &Painter, f: &Frame) {
     };
     for c in &fit.components {
         let line: Vec<f64> = fit.ppm_axis.iter().map(|x| scale::line_shape(c, *x)).collect();
-        p.add(Shape::line(curve(&line), Stroke::new(1.0, theme::SERIES[4])));
+        p.add(Shape::line(curve(&line), Stroke::new(1.0, theme::series()[4])));
     }
-    p.add(Shape::line(curve(&fit.fitted_curve), Stroke::new(1.4, theme::PEAK)));
+    p.add(Shape::line(curve(&fit.fitted_curve), Stroke::new(1.4, theme::peak())));
 }
 
 fn in_hand(app: &BondSmith, ui: &Ui, p: &Painter, f: &Frame, r: &egui::Response) {
@@ -1112,21 +1120,27 @@ fn in_hand(app: &BondSmith, ui: &Ui, p: &Painter, f: &Frame, r: &egui::Response)
     if app.tool == Tool::Phase {
         let x = f.x(app.hand.pivot.unwrap_or_else(|| phase_now(app).2));
         let ends = [pos2(x, f.rect.top()), pos2(x, f.rect.bottom())];
-        p.add(Shape::dashed_line(&ends, Stroke::new(1.5, theme::SELECTION), 6.0, 4.0));
-        p.text(pos2(x + 5.0, f.rect.top() + 80.0), Align2::LEFT_TOP, "pivot", font.clone(), theme::SELECTION);
+        p.add(Shape::dashed_line(&ends, Stroke::new(1.5, theme::selection()), 6.0, 4.0));
+        p.text(
+            pos2(x + 5.0, f.rect.top() + 80.0),
+            Align2::LEFT_TOP,
+            "pivot",
+            font.clone(),
+            theme::selection(),
+        );
         let (p0, p1, _) = phase_now(app);
         let text = format!("zero order {p0:.1}\u{b0}   first order {p1:.1}\u{b0}");
-        p.text(f.rect.left_top() + vec2(6.0, 6.0), Align2::LEFT_TOP, text, font.clone(), theme::SELECTION);
+        p.text(f.rect.left_top() + vec2(6.0, 6.0), Align2::LEFT_TOP, text, font.clone(), theme::selection());
     }
     if app.tool == Tool::Baseline {
         for ppm in knots(app) {
-            p.circle(pos2(f.x(ppm), f.base()), 5.0, Color32::WHITE, Stroke::new(2.0, theme::SELECTION));
+            p.circle(pos2(f.x(ppm), f.base()), 5.0, theme::paper(), Stroke::new(2.0, theme::selection()));
         }
     }
     if let Some((a, b)) = app.hand.measured {
         let (xa, xb) = (f.x(a), f.x(b));
         let y = f.rect.center().y;
-        let stroke = Stroke::new(1.3, theme::SELECTION);
+        let stroke = Stroke::new(1.3, theme::selection());
         p.line_segment([pos2(xa, y), pos2(xb, y)], stroke);
         for x in [xa, xb] {
             p.vline(x, y - 40.0..=f.rect.bottom(), stroke);
@@ -1134,7 +1148,7 @@ fn in_hand(app: &BondSmith, ui: &Ui, p: &Painter, f: &Frame, r: &egui::Response)
         let mhz = app.one.as_ref().map_or(0.0, |o| o.spectrometer_mhz);
         let (ppm, hz) = ((a - b).abs(), (a - b).abs() * mhz);
         let text = format!("{ppm:.4} ppm   {hz:.2} Hz");
-        p.text(pos2(xa.midpoint(xb), y - 4.0), Align2::CENTER_BOTTOM, text, font.clone(), theme::SELECTION);
+        p.text(pos2(xa.midpoint(xb), y - 4.0), Align2::CENTER_BOTTOM, text, font.clone(), theme::selection());
     }
     let Some(at) = r.interact_pointer_pos().or(r.hover_pos()).filter(|at| f.rect.contains(*at)) else {
         return;
@@ -1148,31 +1162,31 @@ fn in_hand(app: &BondSmith, ui: &Ui, p: &Painter, f: &Frame, r: &egui::Response)
         p.rect(
             b,
             0.0,
-            theme::SELECTION.gamma_multiply(0.12),
-            Stroke::new(1.0, theme::SELECTION),
+            theme::selection().gamma_multiply(0.12),
+            Stroke::new(1.0, theme::selection()),
             StrokeKind::Inside,
         );
     } else if app.hand.drag.is_none() {
-        p.vline(at.x, f.rect.y_range(), Stroke::new(1.0, theme::LINE));
+        p.vline(at.x, f.rect.y_range(), Stroke::new(1.0, theme::line()));
     }
     // What a click would take.
     if matches!(app.tool, Tool::Peaks | Tool::Reference | Tool::Measure)
         && app.hand.drag.is_none()
         && let Some(ppm) = peak_at(app, f, at.x)
     {
-        p.vline(f.x(ppm), f.rect.y_range(), Stroke::new(1.0, theme::PEAK.gamma_multiply(0.5)));
+        p.vline(f.x(ppm), f.rect.y_range(), Stroke::new(1.0, theme::peak().gamma_multiply(0.5)));
     }
     let mhz = app.one.as_ref().map_or(0.0, |o| o.spectrometer_mhz);
     let ppm = f.ppm(at.x);
     let text = format!("{ppm:.3} ppm   {:.1} Hz", ppm * mhz);
-    let galley = ui.painter().layout_no_wrap(text, font, theme::TEXT);
+    let galley = ui.painter().layout_no_wrap(text, font, theme::text());
     let corner = pos2(f.rect.right() - galley.size().x - 8.0, f.rect.top() + 84.0);
     p.rect_filled(
         Rect::from_min_size(corner, galley.size()).expand(4.0),
         3.0,
         Color32::from_white_alpha(220),
     );
-    p.galley(corner, galley, theme::TEXT);
+    p.galley(corner, galley, theme::text());
 }
 
 #[cfg(test)]

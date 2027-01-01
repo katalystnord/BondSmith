@@ -45,12 +45,12 @@ const ONE: [Action; 17] = [
 
 impl BondSmith {
     pub(crate) fn spectra_space(&mut self, ui: &mut Ui, free: bool) {
-        let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(10, 5));
+        let bar = egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(10, 5));
         egui::Panel::top("spectra-bar").frame(bar).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.spectra_bar(ui));
         });
         if self.current.is_some() {
-            let white = egui::Frame::new().fill(Color32::WHITE);
+            let white = egui::Frame::new().fill(theme::paper());
             egui::Panel::top("badges")
                 .frame(white.inner_margin(egui::Margin { left: 14, right: 14, top: 9, bottom: 3 }))
                 .show_separator_line(false)
@@ -64,7 +64,7 @@ impl BondSmith {
                 },
             );
         }
-        let white = egui::Frame::new().fill(Color32::WHITE);
+        let white = egui::Frame::new().fill(theme::paper());
         egui::CentralPanel::default().frame(white).show(ui, |ui| {
             let seen = self.run().is_some() || self.two && self.contours.session.is_some();
             if let (Some((what, _)), false) = (self.working(), seen) {
@@ -106,7 +106,7 @@ impl BondSmith {
             mark(ui);
             for (name, what) in [("Open NMR Folder...", Do::OpenFolder), ("Open NMR ZIP / File...", Do::Open)]
             {
-                if button(ui, name, Look::OPTION).clicked() {
+                if button(ui, name, Look::option()).clicked() {
                     self.run_command(what, &ctx);
                 }
             }
@@ -119,10 +119,10 @@ impl BondSmith {
                 (self.show_tree, self.show_inspector) = (only, only);
             }
             if ui.available_width() > 190.0 {
-                not_yet(ui, "Series & Kinetics...", Look::OPTION);
+                not_yet(ui, "Series & Kinetics...", Look::option());
             }
             if ui.available_width() > 100.0 {
-                not_yet(ui, "Batch NMR...", Look::OPTION);
+                not_yet(ui, "Batch NMR...", Look::option());
             }
         });
     }
@@ -133,7 +133,7 @@ impl BondSmith {
         let Some(s) = self.spectra.iter().find(|s| Some(&s.id) == self.current.as_ref()) else { return };
         ui.horizontal_wrapped(|ui| {
             let badge = |ui: &mut Ui, text: String| {
-                theme::badge(ui, text, Face::Medium.size(11.0), theme::TEXT, theme::LINE);
+                theme::badge(ui, text, Face::Medium.size(11.0), theme::text(), theme::line());
             };
             badge(ui, spectrum_name(s));
             let what = s.experiment.clone().filter(|_| self.two).unwrap_or_else(|| nucleus(&s.nucleus));
@@ -156,7 +156,7 @@ impl BondSmith {
                 all.extend(o.aq_s.map(|v| format!("AQ = {v:.2} s")));
                 all.extend(o.ns.map(|v| format!("NS = {v}")));
                 all.retain(|t| !t.trim().is_empty());
-                theme::badge(ui, all.join(" \u{b7} "), Face::Mono.size(10.5), theme::INK2, theme::LINE);
+                theme::badge(ui, all.join(" \u{b7} "), Face::Mono.size(10.5), theme::ink2(), theme::line());
             }
         });
     }
@@ -165,8 +165,8 @@ impl BondSmith {
     fn actions(&mut self, ui: &mut Ui) {
         let all = ui.available_width();
         let frame = egui::Frame::new()
-            .fill(Color32::WHITE)
-            .stroke(Stroke::new(1.0, theme::STRONG_LINE))
+            .fill(theme::raised())
+            .stroke(Stroke::new(1.0, theme::strong_line()))
             .corner_radius(16);
         frame.inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
             ui.set_width(all - 26.0);
@@ -214,7 +214,8 @@ impl BondSmith {
             Action::Take(tool) => {
                 let on = self.tool == tool;
                 let extra = Extra { key: tool.key().name(), framed: true, on, ..Extra::default() };
-                let r = button_with(ui, tool.name(), if on { Look::ACTION_ON } else { Look::ACTION }, extra);
+                let r =
+                    button_with(ui, tool.name(), if on { Look::action_on() } else { Look::action() }, extra);
                 let r = r.on_hover_text(tool.hint(self.two));
                 if r.clicked() {
                     self.take(tool);
@@ -224,8 +225,9 @@ impl BondSmith {
             Action::Do(what, name) => {
                 let keys = what.keys();
                 let extra = Extra { key: &keys, framed: true, ..Extra::default() };
-                let r =
-                    ui.add_enabled_ui(self.can(what), |ui| button_with(ui, name, Look::ACTION, extra)).inner;
+                let r = ui
+                    .add_enabled_ui(self.can(what), |ui| button_with(ui, name, Look::action(), extra))
+                    .inner;
                 let tip = match what {
                     Do::Back => "The view before (Backspace)",
                     Do::Whole => "The whole spectrum (Home)",
@@ -238,7 +240,7 @@ impl BondSmith {
                 r
             }
             Action::FitHeight => {
-                let r = button(ui, "Fit Height", Look::ACTION)
+                let r = button(ui, "Fit Height", Look::action())
                     .on_hover_text("As high as what is on screen allows");
                 if r.clicked()
                     && let Some(s) = self.engine.bruker.as_ref()
@@ -248,7 +250,7 @@ impl BondSmith {
                 r
             }
             Action::Contours(more) => {
-                let r = button(ui, if more { "More Contours" } else { "Fewer Contours" }, Look::ACTION);
+                let r = button(ui, if more { "More Contours" } else { "Fewer Contours" }, Look::action());
                 if r.clicked() {
                     self.view2.level *= if more { 1.0 / view2d::STEP } else { view2d::STEP };
                 }
@@ -315,10 +317,10 @@ impl BondSmith {
     fn input_part(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         title(ui, "NMR Input (Auto-Detect 1D & 2D)");
-        if wide(ui, "Open NMR Folder...", Look::MAIN).clicked() {
+        if wide(ui, "Open NMR Folder...", Look::main()).clicked() {
             self.run_command(Do::OpenFolder, &ctx);
         }
-        if wide(ui, "Open NMR ZIP / File...", Look::PLAIN).clicked() {
+        if wide(ui, "Open NMR ZIP / File...", Look::plain()).clicked() {
             self.run_command(Do::Open, &ctx);
         }
         if let Some(o) = self.one.as_ref().filter(|o| o.topspin_available) {
@@ -344,9 +346,9 @@ impl BondSmith {
                     ui,
                     text,
                     Face::MonoBold.size(9.5),
-                    theme::INK2,
-                    theme::SEGMENTED,
-                    theme::LINE,
+                    theme::ink2(),
+                    theme::trough(),
+                    theme::line(),
                     99,
                 );
             });
@@ -367,12 +369,12 @@ impl BondSmith {
                     radius: 5,
                     high: 19.0,
                     pad: vec2(6.0, 0.0),
-                    line: theme::LINE,
-                    ink: theme::INK2,
-                    ..Look::PLAIN
+                    line: theme::line(),
+                    ink: theme::ink2(),
+                    ..Look::plain()
                 };
                 let look = if on {
-                    Look { ink: theme::PRIMARY_INK, fill: theme::TINT, line: theme::PRIMARY, ..plain }
+                    Look { ink: theme::primary_ink(), fill: theme::tint(), line: theme::primary(), ..plain }
                 } else {
                     plain
                 };
@@ -452,11 +454,16 @@ impl BondSmith {
             for (id, name) in &others {
                 let on = self.shown.contains(id);
                 i += usize::from(on);
-                let dot = on.then(|| theme::SERIES[i % theme::SERIES.len()]);
+                let dot = on.then(|| theme::series()[i % theme::series().len()]);
                 let look = if on {
-                    Look { ink: theme::TEXT, fill: Color32::WHITE, line: theme::STRONG_LINE, ..Look::CHIP }
+                    Look {
+                        ink: theme::text(),
+                        fill: theme::raised(),
+                        line: theme::strong_line(),
+                        ..Look::chip()
+                    }
                 } else {
-                    Look::CHIP
+                    Look::chip()
                 };
                 // A long title would make the panel wider.
                 let short: String = if name.chars().count() > 30 {
@@ -487,11 +494,11 @@ impl BondSmith {
     // ---- Assign -------------------------------------------------------------------------------
 
     pub(crate) fn assign_space(&mut self, ui: &mut Ui, free: bool) {
-        let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(12, 7));
+        let bar = egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(12, 7));
         egui::Panel::top("assign-bar").frame(bar).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.assign_bar(ui));
         });
-        egui::Panel::top("auto-assign").frame(bar.fill(theme::CHROME)).show(ui, |ui| {
+        egui::Panel::top("auto-assign").frame(bar.fill(theme::chrome())).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.auto_assign_bar(ui));
         });
         if !self.sketch.suggestions.is_empty() {
@@ -507,16 +514,17 @@ impl BondSmith {
         low.frame(bar).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.assignments(ui));
         });
-        let white = egui::Frame::new().fill(Color32::WHITE);
+        let white = egui::Frame::new().fill(theme::paper());
         let half = ui.available_width() * 0.5;
         egui::Panel::left("assign-structure")
             .default_size(half)
             .size_range(220.0..=half * 1.6)
             .frame(white)
             .show(ui, |ui| {
-                let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(10, 5));
+                let bar =
+                    egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(10, 5));
                 egui::Panel::top("structure-head").frame(bar).show(ui, |ui| {
-                    ui.label(Face::Regular.text("Structure \u{b7} Click atom to link", 11.0, theme::INK2));
+                    ui.label(Face::Regular.text("Structure \u{b7} Click atom to link", 11.0, theme::ink2()));
                 });
                 if self.predicted && self.has_structure() {
                     egui::Panel::top("predicted").frame(bar).show(ui, |ui| self.prediction_chips(ui));
@@ -526,7 +534,7 @@ impl BondSmith {
                 });
             });
         egui::CentralPanel::default().frame(white).show(ui, |ui| {
-            let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(10, 5));
+            let bar = egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(10, 5));
             egui::Panel::top("spectrum-head").frame(bar).show(ui, |ui| {
                 ui.add_enabled_ui(free, |ui| self.multiplet_chips(ui));
             });
@@ -534,7 +542,7 @@ impl BondSmith {
                 Some((what, _)) => busy(ui, what),
                 None if self.current.is_none() || self.two || self.lcms => {
                     let text = "Assigning needs a 1D spectrum. Open one in Spectra.";
-                    ui.centered_and_justified(|ui| ui.label(Face::Regular.text(text, 12.5, theme::GRAY)));
+                    ui.centered_and_justified(|ui| ui.label(Face::Regular.text(text, 12.5, theme::gray())));
                 }
                 None => view1d::show(self, ui),
             });
@@ -545,30 +553,30 @@ impl BondSmith {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let label = self.compounds.iter().find(|c| c.active).map_or(String::new(), |c| c.label.clone());
-            ui.label(Face::Bold.text(label, 12.5, theme::TEXT));
-            ui.label(Face::Mono.text(self.engine.properties.formula.clone(), 12.5, theme::GRAY));
+            ui.label(Face::Bold.text(label, 12.5, theme::text()));
+            ui.label(Face::Mono.text(self.engine.properties.formula.clone(), 12.5, theme::gray()));
             let all: u32 = self.engine.scene.atoms.iter().map(|a| u32::from(a.implicit_h) + u32::from(a.explicit_h)).sum();
             let found: f64 = self.multiplets.iter().filter_map(|m| m.n_h).sum();
             if self.has_structure() && self.one.as_ref().is_some_and(|o| o.nucleus == "1H") {
                 let good = (found - f64::from(all)).abs() < 0.5;
-                let ink = if good { theme::OK } else { theme::INK2 };
+                let ink = if good { theme::ok() } else { theme::ink2() };
                 let text = format!("\u{3a3} n_H = {found:.1} / {all} H{}", if good { " \u{2713}" } else { "" });
-                let r = theme::badge(ui, text, Face::MonoBold.size(11.0), ink, if good { ink } else { theme::STRONG_LINE });
+                let r = theme::badge(ui, text, Face::MonoBold.size(11.0), ink, if good { ink } else { theme::strong_line() });
                 r.on_hover_text("Hydrogens in the integrals, and in the structure. Those that the solvent exchanges may be missing.");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for what in [Do::Spectra, Do::Draw] {
                     let key = what.keys();
-                    if button_with(ui, what.name(), Look::PLAIN, Extra { key: &key, ..Extra::default() }).clicked() {
+                    if button_with(ui, what.name(), Look::plain(), Extra { key: &key, ..Extra::default() }).clicked() {
                         self.run_command(what, &ctx);
                     }
                 }
                 ui.add_enabled_ui(self.can(Do::AutoPick), |ui| {
-                    if button(ui, "Copy Experimental", Look::MAIN).clicked() {
+                    if button(ui, "Copy Experimental", Look::main()).clicked() {
                         self.copy_report(ui.ctx());
                     }
                     self.report_style(ui);
-                    if button(ui, "Auto-Pick Multiplets", Look::PLAIN).clicked() {
+                    if button(ui, "Auto-Pick Multiplets", Look::plain()).clicked() {
                         self.run_command(Do::AutoPick, &ctx);
                     }
                 });
@@ -581,14 +589,14 @@ impl BondSmith {
         ui.horizontal(|ui| {
             title(ui, "Auto-Assign");
             let on = self.predicted;
-            let blue = Color32::from_rgb(0xe8, 0xee, 0xfa);
-            let look = if on { Look { font: Face::Semibold, ink: theme::SELECTION, fill: blue, line: theme::SELECTION, ..Look::PLAIN } } else { Look::PLAIN };
-            let dot = Some(if on { theme::SELECTION } else { theme::STRONG_LINE });
+            let blue = theme::soft(0x00e8_eefa);
+            let look = if on { Look { font: Face::Semibold, ink: theme::selection(), fill: blue, line: theme::selection(), ..Look::plain() } } else { Look::plain() };
+            let dot = Some(if on { theme::selection() } else { theme::strong_line() });
             let r = ui.add_enabled_ui(self.has_structure(), |ui| button_with(ui, "Predicted \u{3b4}", look, Extra { dot, on, ..Extra::default() })).inner;
             if r.on_hover_text("Show shifts estimated with increments at the atoms and in the spectrum").clicked() {
                 self.predicted = !on;
             }
-            let pill = |ui: &mut Ui, text: String| theme::badge(ui, text, Face::Mono.size(10.5), theme::GRAY, theme::LINE);
+            let pill = |ui: &mut Ui, text: String| theme::badge(ui, text, Face::Mono.size(10.5), theme::gray(), theme::line());
             if self.predicted {
                 let n = self.predictions().len();
                 pill(ui, format!("{} \u{b7} {n} predicted", self.one.as_ref().map_or_else(|| "\u{b9}H".into(), |o| nucleus(&o.nucleus))));
@@ -597,7 +605,7 @@ impl BondSmith {
                 pill(ui, format!("{} matches proposed", self.sketch.suggestions.len()));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let r = ui.add_enabled_ui(ready, |ui| button(ui, "Auto-Assign (Hungarian)", Look::MAIN)).inner;
+                let r = ui.add_enabled_ui(ready, |ui| button(ui, "Auto-Assign (Hungarian)", Look::main())).inner;
                 let r = r.on_hover_text("Pairs each signal with the atoms whose estimated shift fits best, over all pairs at once");
                 if r.on_disabled_hover_text("Needs a structure and a 1D spectrum").clicked() {
                     self.suggest();
@@ -611,19 +619,19 @@ impl BondSmith {
         let all = self.predictions();
         ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(Face::Bold.text("PREDICTED \u{3b4}", 10.5, theme::SELECTION));
+                ui.label(Face::Bold.text("PREDICTED \u{3b4}", 10.5, theme::selection()));
                 for e in &all {
                     let name = e.environment.as_deref().unwrap_or(&e.atom_label);
                     let text =
                         format!("{name}  {:.2} {}", e.shift_ppm, e.multiplicity.as_deref().unwrap_or(""));
-                    let blue = Color32::from_rgb(0xe8, 0xee, 0xfa);
+                    let blue = theme::soft(0x00e8_eefa);
                     theme::pill(
                         ui,
                         text.trim(),
                         Face::Mono.size(10.5),
-                        theme::TEXT,
+                        theme::text(),
                         blue,
-                        Color32::from_rgb(0xb5, 0xc8, 0xf3),
+                        theme::soft(0x00b5_c8f3),
                         99,
                     );
                 }
@@ -636,7 +644,7 @@ impl BondSmith {
         ui.label(Face::Regular.text(
             "1D NMR \u{b7} Click a multiplet band to arm assignment",
             11.0,
-            theme::INK2,
+            theme::ink2(),
         ));
         let all = self.multiplets.clone();
         if self.one.is_none() {
@@ -644,7 +652,7 @@ impl BondSmith {
         }
         ScrollArea::vertical().max_height(68.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if button(ui, "Full", Look { high: 20.0, ..Look::LINK }).clicked() {
+                if button(ui, "Full", Look { high: 20.0, ..Look::link() }).clicked() {
                     self.run_command(Do::Whole, &ui.ctx().clone());
                 }
                 for m in &all {
@@ -653,15 +661,15 @@ impl BondSmith {
                     let look = Look {
                         font: Face::Mono,
                         size: 10.5,
-                        ink: theme::TEXT,
-                        fill: Color32::WHITE,
-                        line: theme::STRONG_LINE,
+                        ink: theme::text(),
+                        fill: theme::raised(),
+                        line: theme::strong_line(),
                         pad: vec2(8.0, 0.0),
-                        ..Look::CHIP
+                        ..Look::chip()
                     };
                     let look = match (on, done) {
-                        (true, _) => Look { ink: theme::SELECTION, line: theme::SELECTION, ..look },
-                        (_, true) => Look { ink: theme::OK, line: theme::OK, ..look },
+                        (true, _) => Look { ink: theme::selection(), line: theme::selection(), ..look },
+                        (_, true) => Look { ink: theme::ok(), line: theme::ok(), ..look },
                         _ => look,
                     };
                     let text = format!("{} {:.2}", m.label.as_deref().unwrap_or("?"), m.ppm_center);
@@ -704,7 +712,7 @@ pub(crate) fn busy(ui: &mut Ui, what: &str) {
 /// A short line between groups of buttons.
 fn mark(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(9.0, 15.0), Sense::hover());
-    ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(1.0, 15.0)), 0.0, theme::STRONG_LINE);
+    ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(1.0, 15.0)), 0.0, theme::strong_line());
 }
 
 /// A white part with a thin edge that floats over a picture, with what `add` puts in it.
@@ -715,8 +723,8 @@ pub(crate) fn floating(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
     ui.painter().rect(
         rect,
         CornerRadius::same(9),
-        Color32::WHITE,
-        Stroke::new(1.0, theme::LINE),
+        theme::raised(),
+        Stroke::new(1.0, theme::line()),
         StrokeKind::Inside,
     );
     let mut inner = ui

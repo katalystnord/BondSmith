@@ -9,6 +9,7 @@ pub mod icons;
 pub mod lcms;
 pub mod panels;
 pub mod scale;
+pub mod select;
 pub mod shell;
 pub mod spectra;
 pub mod structure;

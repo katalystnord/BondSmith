@@ -31,6 +31,7 @@ fn main() {
         h.render().expect("drawn").save(folder.join(format!("{name}.png"))).expect("saved");
     };
     shoot(&mut h, "0-start");
+    h.state_mut().dark = Some(std::env::var("DARK").is_ok());
     if std::env::var("TOUR").is_ok() {
         tour(&mut h, &shoot);
         return;
@@ -125,6 +126,19 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
     shoot(h, "g-suzuki");
     h.state_mut().open_example("paclitaxel_plate");
     shoot(h, "h-paclitaxel");
+    h.state_mut().open_example("suzuki_scheme");
+    h.run_steps(3);
+    h.state_mut().sketch.pen = bondsmith_egui::structure::Pen::Move;
+    let g = h.state().engine.scene.clone();
+    let style = ["wavy", "dashed", "front_undercut"];
+    for (b, look) in g.bonds.iter().zip(style) {
+        let action = format!("bond.set_style.{look}");
+        h.state_mut().act(|e| e.apply_draw_action(&action, Some(&b.id.to_string())));
+    }
+    let what = &mut h.state_mut().sketch.selection.what;
+    what.atoms = g.atoms.iter().take(9).map(|a| a.id).collect();
+    what.arrows = g.arrows.iter().take(1).map(|a| a.id).collect();
+    shoot(h, "j-selection");
     h.state_mut().go(Mode::Home);
     h.state_mut().gallery = true;
     shoot(h, "i-examples");

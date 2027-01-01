@@ -30,6 +30,8 @@ pub const LABELS: &str = "labels";
 pub enum Pen {
     Move,
     Bond(BondPreset),
+    /// A bond that is there gets this look: the name of it in the engine.
+    Style(&'static str),
     Chain,
     Ring(RingKind),
     Atom,
@@ -43,7 +45,7 @@ pub enum Pen {
 
 /// The tools in the rail: icon, name, the pen that it takes up first.
 const RAIL: [(Icon, &str, Pen); 10] = [
-    (icons::SELECT, "Move", Pen::Move),
+    (icons::SELECT, "Select", Pen::Move),
     (icons::BOND, "Bond", Pen::Bond(BondPreset::Single)),
     (icons::WEDGE, "Wedge", Pen::Bond(BondPreset::SolidWedge)),
     (icons::RINGS, "Rings", Pen::Ring(RingKind::Benzene)),
@@ -56,12 +58,15 @@ const RAIL: [(Icon, &str, Pen); 10] = [
 ];
 
 impl Pen {
-    const BONDS: [(Self, &str); 5] = [
+    const BONDS: [(Self, &str); 8] = [
         (Self::Bond(BondPreset::Single), "Single"),
         (Self::Bond(BondPreset::Double), "Double"),
         (Self::Bond(BondPreset::Triple), "Triple"),
         (Self::Bond(BondPreset::SolidWedge), "Wedge"),
         (Self::Bond(BondPreset::HashedWedge), "Hash"),
+        (Self::Style("wavy"), "Wavy"),
+        (Self::Style("dashed"), "Dative"),
+        (Self::Style("front_undercut"), "Undercut"),
     ];
     const RINGS: [(Self, &str); 8] = [
         (Self::Ring(RingKind::Benzene), "Benzene"),
@@ -101,13 +106,16 @@ impl Pen {
     #[must_use]
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Move => "Drag an atom to move it, a bond to move its molecule, or the paper. Wheel: zoom.",
+            Self::Move => {
+                "Click, or drag a box. Shift adds, a double click takes the molecule. Right-drag moves the paper."
+            }
             Self::Bond(BondPreset::Single) => {
                 "Click or drag from an atom to add a bond. Click a bond to change its order. Right-click to remove."
             }
             Self::Bond(_) => {
                 "Click or drag from an atom to add this bond, or click a bond to make it one. Right-click to remove."
             }
+            Self::Style(_) => "Click a bond to give it this look. Right-click to remove.",
             Self::Chain => "Drag to draw a chain; the further, the longer.",
             Self::Ring(_) => "Click the paper, an atom or a bond to add the ring. Right-click to remove.",
             Self::Atom => {
@@ -126,7 +134,7 @@ impl Pen {
     /// The pens that are chosen in the bar above the drawing when this one is in hand.
     fn options(self) -> &'static [(Self, &'static str)] {
         match self {
-            Self::Bond(_) => &Self::BONDS,
+            Self::Bond(_) | Self::Style(_) => &Self::BONDS,
             Self::Ring(_) => &Self::RINGS,
             Self::Arrow(_) => &Self::ARROWS,
             Self::Shape(_) => &Self::SHAPES,
@@ -140,6 +148,7 @@ impl Pen {
         let wedge = |p: Self| matches!(p, Self::Bond(BondPreset::SolidWedge | BondPreset::HashedWedge));
         match (self, first) {
             (Self::Bond(_), Self::Bond(_)) => wedge(self) == wedge(first),
+            (Self::Style(_), Self::Bond(_)) => !wedge(first),
             (Self::Caption, Self::Atom) => true,
             _ => std::mem::discriminant(&self) == std::mem::discriminant(&first),
         }
@@ -148,7 +157,7 @@ impl Pen {
 
 /// What is under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Under {
+pub(crate) enum Under {
     Atom(AtomId),
     Bond(BondId),
     /// Something other than a molecule, by its place in the list of its kind.
@@ -181,7 +190,7 @@ impl Under {
 
 /// Arrows, texts, frames and stamps with the places that they take.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn thing_rects(g: &SceneGraph) -> Vec<(Under, Rect)> {
+pub(crate) fn thing_rects(g: &SceneGraph) -> Vec<(Under, Rect)> {
     let of = |b: scheme_ops::BBox| {
         Rect::from_two_pos(pos2(b.min_x as f32, -b.min_y as f32), pos2(b.max_x as f32, -b.max_y as f32))
     };
@@ -219,6 +228,7 @@ pub struct Sketch {
     pub hover_keys: bool,
     /// Points on screen for one of the drawing, and what is in the middle.
     pub(crate) look: Option<(f32, Pos2)>,
+    pub selection: crate::select::Selection,
     drag: Option<(Under, Pos2)>,
     panning: bool,
     compiled: Option<(SceneGraph, bool, Arc<DisplayScene>)>,
@@ -246,6 +256,7 @@ impl Default for Sketch {
             replace: false,
             med_chem: false,
             look: None,
+            selection: crate::select::Selection::default(),
             drag: None,
             panning: false,
             compiled: None,
@@ -294,6 +305,11 @@ impl Paper {
         let zoom = (rect.width() / size.x).min(rect.height() / size.y) * 0.94;
         Self { rect, zoom: zoom.min(most), middle: min + size / 2.0 }
     }
+    /// Points on screen for one of the drawing.
+    #[must_use]
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
     #[must_use]
     pub fn at(&self, p: Pos2) -> Pos2 {
         self.rect.center() + (p - self.middle) * self.zoom
@@ -317,7 +333,7 @@ fn to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (p - (a + along * t)).length()
 }
 
-fn under(g: &SceneGraph, p: Pos2, len: f32) -> Under {
+pub(crate) fn under(g: &SceneGraph, p: Pos2, len: f32) -> Under {
     let atoms = g.atoms.iter().filter_map(|a| Some((a.id, (place(g, a.id)? - p).length())));
     if let Some((id, d)) = atoms.min_by(|a, b| a.1.total_cmp(&b.1))
         && d < 0.32 * len
@@ -340,7 +356,7 @@ fn under(g: &SceneGraph, p: Pos2, len: f32) -> Under {
 }
 
 /// The atoms that are joined to this one, itself included.
-fn molecule(g: &SceneGraph, from: AtomId) -> Vec<AtomId> {
+pub(crate) fn molecule(g: &SceneGraph, from: AtomId) -> Vec<AtomId> {
     let mut all = vec![from];
     let mut i = 0;
     while i < all.len() {
@@ -389,28 +405,8 @@ fn operation(
     let angle = |step: f32| f64::from((by.y.atan2(by.x).to_degrees() / step).round() * step);
     let (x, y) = (f64::from(start.x), f64::from(start.y));
     Some(match (pen, what) {
-        (Pen::Move, Under::Atom(id)) if dragged || by.length() > 0.02 * len => {
-            let by = to - start;
-            DrawOp::MoveAtoms { atom_ids: vec![id.to_string()], dx: by.x.into(), dy: by.y.into() }
-        }
-        (Pen::Move, Under::Bond(id)) => {
-            let atoms = molecule(g, g.bond(id)?.begin);
-            let by = to - start;
-            DrawOp::MoveAtoms {
-                atom_ids: atoms.iter().map(ToString::to_string).collect(),
-                dx: by.x.into(),
-                dy: by.y.into(),
-            }
-        }
-        (Pen::Move, Under::Paper) => return None,
-        (Pen::Move, _) => {
-            let by = to - start;
-            if by.length() < 0.5 {
-                return None;
-            }
-            // Here up is positive, unlike for atoms.
-            DrawOp::MoveSelection { selection: what.thing(g)?, dx: by.x.into(), dy: by.y.into() }
-        }
+        // These are not operations of their own: see `select` and `canvas_pointer`.
+        (Pen::Move | Pen::Style(_), _) => return None,
         (Pen::Caption, _) => DrawOp::AddTextBox { x, y, markup: label.to_owned(), font_size_pt: None },
         (Pen::Arrow(kind), _) => {
             // A click makes one of a usual length.
@@ -488,9 +484,9 @@ fn color(rgba: u32) -> Color32 {
 
 fn paint(p: &Painter, d: &DisplayScene, paper: &Paper) {
     let at = |x: f32, y: f32| paper.at(pos2(x, y));
-    let lines = |all: &[chem_layout::DisplayLine]| {
+    let lines = |all: &[chem_layout::DisplayLine], of: fn(Color32) -> Color32| {
         for l in all {
-            let stroke = Stroke::new((l.width_pt * paper.zoom).max(1.0), color(l.color_rgba));
+            let stroke = Stroke::new((l.width_pt * paper.zoom).max(1.0), of(color(l.color_rgba)));
             let ends = [at(l.x1, l.y1), at(l.x2, l.y2)];
             if l.dashed {
                 p.add(Shape::dashed_line(&ends, stroke, 3.0 * paper.zoom, 2.0 * paper.zoom));
@@ -499,19 +495,19 @@ fn paint(p: &Painter, d: &DisplayScene, paper: &Paper) {
             }
         }
     };
-    let fills = |all: &[chem_layout::DisplayPolygon]| {
+    let fills = |all: &[chem_layout::DisplayPolygon], of: fn(Color32) -> Color32| {
         for f in all {
             let points = f.points.iter().map(|q| at(q[0], q[1])).collect();
-            p.add(Shape::convex_polygon(points, color(f.color_rgba), Stroke::NONE));
+            p.add(Shape::convex_polygon(points, of(color(f.color_rgba)), Stroke::NONE));
         }
     };
-    fills(&d.backdrop_polygons);
-    lines(&d.backdrop_lines);
-    lines(&d.lines);
-    fills(&d.polygons);
+    fills(&d.backdrop_polygons, theme::back);
+    lines(&d.backdrop_lines, theme::back);
+    lines(&d.lines, theme::ink);
+    fills(&d.polygons, theme::ink);
     for run in &d.glyph_runs {
         let font = FontId::new(run.font_size_pt * paper.zoom, FontFamily::Name(LABELS.into()));
-        let text = p.layout_no_wrap(run.text.clone(), font, color(run.color_rgba));
+        let text = p.layout_no_wrap(run.text.clone(), font, theme::ink(color(run.color_rgba)));
         // The engine gives the baseline.
         let base = text.rows.first().and_then(|r| r.glyphs.first().map(|g| r.pos.y + g.pos.y)).unwrap_or(0.0);
         p.galley(at(run.x, run.y) - vec2(0.0, base), text, Color32::BLACK);
@@ -532,7 +528,7 @@ fn dots(p: &Painter, paper: &Paper, len: f32) {
     while y < max.y {
         let mut x = (min.x / step).ceil() * step;
         while x < max.x {
-            p.circle_filled(paper.at(pos2(x, y)), 0.8, theme::STRONG_LINE);
+            p.circle_filled(paper.at(pos2(x, y)), 0.8, theme::strong_line());
             x += step;
         }
         y += step;
@@ -542,7 +538,7 @@ fn dots(p: &Painter, paper: &Paper, len: f32) {
 #[allow(clippy::cast_possible_truncation)]
 fn ghost(p: &Painter, preview: &EditPreviewDto, paper: &Paper, width: f32) {
     let at = |x: f64, y: f64| paper.at(pos2(x as f32, y as f32));
-    for (all, color) in [(&preview.removed, theme::ERROR), (&preview.added, theme::SELECTION)] {
+    for (all, color) in [(&preview.removed, theme::error()), (&preview.added, theme::selection())] {
         for b in all {
             let (a, c) = (at(b.x1, b.y1), at(b.x2, b.y2));
             let side = (c - a).normalized().rot90() * width * 2.2;
@@ -558,7 +554,7 @@ fn ghost(p: &Painter, preview: &EditPreviewDto, paper: &Paper, width: f32) {
             }
         }
     }
-    for (all, color) in [(&preview.removed_atoms, theme::ERROR), (&preview.new_atoms, theme::SELECTION)] {
+    for (all, color) in [(&preview.removed_atoms, theme::error()), (&preview.new_atoms, theme::selection())] {
         for [x, y] in all {
             p.circle_filled(at(*x, *y), width * 1.8, color.gamma_multiply(0.55));
         }
@@ -576,7 +572,7 @@ impl BondSmith {
         self.go(Mode::Draw);
     }
 
-    fn bond_length(&self) -> f32 {
+    pub(crate) fn bond_length(&self) -> f32 {
         #[allow(clippy::cast_possible_truncation)]
         let len = self.engine.active_style().geometry.fixed_bond_length_pt as f32;
         len
@@ -656,11 +652,11 @@ impl BondSmith {
 
     /// The workspace for drawing.
     pub(crate) fn draw_space(&mut self, ui: &mut Ui, free: bool) {
-        let rail = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 8));
+        let rail = egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(6, 8));
         egui::Panel::left("rail").exact_size(44.0).resizable(false).frame(rail).show(ui, |ui| {
             ui.add_enabled_ui(free, |ui| self.rail(ui));
         });
-        let white = egui::Frame::new().fill(Color32::WHITE);
+        let white = egui::Frame::new().fill(theme::paper());
         egui::CentralPanel::default().frame(white).show(ui, |ui| {
             if let Some((what, _)) = self.working() {
                 crate::spectra::busy(ui, what);
@@ -681,13 +677,13 @@ impl BondSmith {
             let enabled = ui.is_enabled();
             r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, name));
             let (fill, line, ink) = match (on, r.hovered()) {
-                (true, _) => (theme::TINT, theme::TINT_LINE, theme::PRIMARY_INK),
-                (_, true) => (theme::LIGHT, Color32::TRANSPARENT, theme::TEXT),
-                _ => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::INK2),
+                (true, _) => (theme::tint(), theme::tint_line(), theme::primary_ink()),
+                (_, true) => (theme::light(), Color32::TRANSPARENT, theme::text()),
+                _ => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::ink2()),
             };
             ui.painter().rect(rect, 7.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
             if r.has_focus() {
-                ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.5, theme::SELECTION), StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.5, theme::selection()), StrokeKind::Inside);
             }
             icon.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(17.0, 17.0)), ink);
             r.on_hover_cursor(CursorIcon::PointingHand)
@@ -697,7 +693,7 @@ impl BondSmith {
             ui.painter().hline(
                 r.shrink2(vec2(6.0, 0.0)).x_range(),
                 r.center().y,
-                Stroke::new(1.0, theme::STRONG_LINE),
+                Stroke::new(1.0, theme::strong_line()),
             );
         };
         egui::ScrollArea::vertical()
@@ -729,13 +725,13 @@ impl BondSmith {
                     size: 9.5,
                     high: 24.0,
                     pad: vec2(0.0, 0.0),
-                    line: theme::LINE,
-                    ink: theme::INK2,
-                    ..Look::PLAIN
+                    line: theme::line(),
+                    ink: theme::ink2(),
+                    ..Look::plain()
                 };
                 let on = self.sketch.numbers;
                 let look = if on {
-                    Look { fill: theme::TINT, line: theme::TINT_LINE, ink: theme::PRIMARY_INK, ..look }
+                    Look { fill: theme::tint(), line: theme::tint_line(), ink: theme::primary_ink(), ..look }
                 } else {
                     look
                 };
@@ -750,7 +746,7 @@ impl BondSmith {
     fn pen_options(&mut self, ui: &mut Ui, all: Rect) {
         let pen = self.sketch.pen;
         let text = matches!(pen, Pen::Atom | Pen::Caption);
-        if pen.options().is_empty() && !text {
+        if pen.options().is_empty() && !text && pen != Pen::Move {
             return;
         }
         // As wide as it was in the last frame, in the middle.
@@ -782,12 +778,12 @@ impl BondSmith {
                     }
                 }
             }
+            if pen == Pen::Move {
+                self.selection_options(ui);
+            }
             if matches!(pen, Pen::Bond(_)) {
-                for name in ["Wavy", "Dative", "Undercut"] {
-                    not_yet(ui, name, Look::OPTION);
-                }
                 ui.add(
-                    egui::Label::new(Face::Regular.text("click bond = cycle order", 11.0, theme::GRAY))
+                    egui::Label::new(Face::Regular.text("click bond = cycle order", 11.0, theme::gray()))
                         .extend(),
                 );
             }
@@ -808,8 +804,8 @@ impl BondSmith {
                 size: 11.5,
                 high: 24.0,
                 pad: vec2(7.0, 0.0),
-                ink: theme::TEXT,
-                ..Look::OPTION
+                ink: theme::text(),
+                ..Look::option()
             };
             let now = self.sketch.look.map_or(easy, |l| l.0);
             let mut by = None;
@@ -844,7 +840,7 @@ impl BondSmith {
                 Align2::CENTER_CENTER,
                 "This structure cannot be shown.",
                 FontId::proportional(14.0),
-                theme::GRAY,
+                theme::gray(),
             );
             return;
         };
@@ -884,14 +880,18 @@ impl BondSmith {
             match under(g, paper.back(at), len) {
                 Under::Atom(id) => {
                     if let Some(c) = place(g, id) {
-                        p.circle_filled(paper.at(c), 0.3 * len * zoom, theme::SELECTION.gamma_multiply(0.18));
+                        p.circle_filled(
+                            paper.at(c),
+                            0.3 * len * zoom,
+                            theme::selection().gamma_multiply(0.18),
+                        );
                     }
                 }
                 Under::Bond(id) => {
                     if let Some((a, b)) =
                         g.bond(id).and_then(|b| Some((place(g, b.begin)?, place(g, b.end)?)))
                     {
-                        let stroke = Stroke::new(0.3 * len * zoom, theme::SELECTION.gamma_multiply(0.18));
+                        let stroke = Stroke::new(0.3 * len * zoom, theme::selection().gamma_multiply(0.18));
                         p.line_segment([paper.at(a), paper.at(b)], stroke);
                     }
                 }
@@ -899,10 +899,13 @@ impl BondSmith {
                 thing => {
                     if let Some(r) = thing.place_of(g) {
                         let r = Rect::from_two_pos(paper.at(r.min), paper.at(r.max));
-                        p.rect_stroke(r, 4.0, Stroke::new(1.0, theme::SELECTION), StrokeKind::Outside);
+                        p.rect_stroke(r, 4.0, Stroke::new(1.0, theme::selection()), StrokeKind::Outside);
                     }
                 }
             }
+        }
+        if self.sketch.pen == Pen::Move {
+            self.paint_selection(&p, &paper, len, r.interact_pointer_pos().map(|q| paper.back(q)));
         }
         paint(&p, &d, &paper);
         if let Some(op) = op
@@ -911,7 +914,7 @@ impl BondSmith {
             ghost(&p, &preview, &paper, (0.06 * len * zoom).max(1.5));
             #[allow(clippy::cast_possible_truncation)]
             let at = |x: f64, y: f64| paper.at(pos2(x as f32, y as f32));
-            let stroke = Stroke::new(1.5, theme::SELECTION);
+            let stroke = Stroke::new(1.5, theme::selection());
             match op {
                 DrawOp::AddArrow { x1, y1, x2, y2, .. } => {
                     p.arrow(at(x1, y1), at(x2, y2) - at(x1, y1), stroke)
@@ -934,7 +937,7 @@ impl BondSmith {
                 Align2::CENTER_TOP,
                 text,
                 FontId::proportional(14.0),
-                theme::GRAY,
+                theme::gray(),
             );
         }
     }
@@ -948,8 +951,7 @@ impl BondSmith {
         let hovered = under(&self.engine.scene, here, len);
         if r.hovered() {
             ui.set_cursor_icon(match (pen, hovered) {
-                (Pen::Move, Under::Paper) => CursorIcon::Grab,
-                (Pen::Move, _) => CursorIcon::Move,
+                (Pen::Style(_), Under::Bond(_)) => CursorIcon::PointingHand,
                 _ => CursorIcon::Crosshair,
             });
         }
@@ -992,9 +994,8 @@ impl BondSmith {
         if r.drag_started() {
             let from = paper.back(ui.input(|i| i.pointer.press_origin()).unwrap_or(at));
             let what = under(&self.engine.scene, from, len);
-            self.sketch.panning =
-                !r.drag_started_by(PointerButton::Primary) || (pen == Pen::Move && what == Under::Paper);
-            if !self.sketch.panning {
+            self.sketch.panning = !r.drag_started_by(PointerButton::Primary);
+            if !self.sketch.panning && pen != Pen::Move {
                 self.sketch.drag = Some((what, from));
             }
         }
@@ -1003,6 +1004,9 @@ impl BondSmith {
                 *middle -= r.drag_delta() / *zoom;
             }
             return None;
+        }
+        if pen == Pen::Move && !self.sketch.panning && !r.secondary_clicked() {
+            return self.select_pointer(ui, r, paper, len, here);
         }
         if r.drag_stopped() {
             self.sketch.panning = false;
@@ -1014,6 +1018,13 @@ impl BondSmith {
             return None;
         }
         if r.clicked() {
+            if let (Pen::Style(look), Under::Bond(id)) = (pen, hovered) {
+                let action = format!("bond.set_style.{look}");
+                if let Some(r) = self.act(|e| e.apply_draw_action(&action, Some(&id.to_string()))) {
+                    self.message = r.message;
+                }
+                return None;
+            }
             if let Some(op) = operation(pen, &label, &self.engine.scene, (hovered, here), here, len) {
                 self.edit(&op);
             }
@@ -1045,10 +1056,10 @@ impl BondSmith {
             let label = self.compounds.iter().find(|c| c.active).map_or("", |c| c.label.as_str());
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    not_yet(ui, "3D View", Look::LINK);
+                    not_yet(ui, "3D View", Look::link());
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let text = format!("Properties \u{b7} {label}").to_uppercase();
-                        ui.add(egui::Label::new(Face::Bold.text(text, 11.0, theme::INK2)).truncate());
+                        ui.add(egui::Label::new(Face::Bold.text(text, 11.0, theme::ink2())).truncate());
                     });
                 });
             });
@@ -1070,27 +1081,27 @@ impl BondSmith {
                         fact(ui, "InChIKey", &q.inchi_key);
                     }
                 });
-                if button_with(ui, "Clear canvas", Look::PLAIN, Extra { icon: Some(icons::CLEAR), ..Extra::default() }).clicked() {
+                if button_with(ui, "Clear canvas", Look::plain(), Extra { icon: Some(icons::CLEAR), ..Extra::default() }).clicked() {
                     self.edit(&DrawOp::ClearCanvas);
                     self.sketch.look = None;
                 }
                 rule(ui);
                 self.med_chem(ui);
                 rule(ui);
-                let frame = egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, theme::LINE)).corner_radius(6);
+                let frame = egui::Frame::new().fill(theme::raised()).stroke(Stroke::new(1.0, theme::line())).corner_radius(6);
                 frame.inner_margin(7.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if q.warnings.is_empty() {
                         let text = "\u{2713} Structure Check \u{b7} No valence or stereo problems";
-                        ui.add(egui::Label::new(Face::Medium.text(text, 11.0, theme::OK)).truncate());
+                        ui.add(egui::Label::new(Face::Medium.text(text, 11.0, theme::ok())).truncate());
                     }
                     for w in &q.warnings {
-                        ui.label(Face::Semibold.text(&w.title, 11.0, theme::WARNING)).on_hover_text(&w.message);
+                        ui.label(Face::Semibold.text(&w.title, 11.0, theme::warning())).on_hover_text(&w.message);
                     }
                 });
                 rule(ui);
                 title(ui, "Copy as...");
-                if wide(ui, "Copy \u{b7} SMILES", Look { line: theme::PRIMARY, fill: theme::TINT, ink: theme::TEXT, high: 31.0, ..Look::PLAIN }).clicked() {
+                if wide(ui, "Copy \u{b7} SMILES", Look { line: theme::primary(), fill: theme::tint(), ink: theme::text(), high: 31.0, ..Look::plain() }).clicked() {
                     self.copy_smiles(ui.ctx());
                 }
             } else {
@@ -1100,7 +1111,7 @@ impl BondSmith {
             ui.horizontal(|ui| {
                 title(ui, "Insert SMILES or name");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, "Quick Insert...", Look::LINK).clicked() {
+                    if button(ui, "Quick Insert...", Look::link()).clicked() {
                         self.run_command(Do::Insert, &ui.ctx().clone());
                     }
                 });
@@ -1108,15 +1119,15 @@ impl BondSmith {
             let field = egui::TextEdit::singleline(&mut self.sketch.typed).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0));
             let r = ui.add(field.font(Face::Mono.size(11.5)).hint_text("e.g. c1ccc2ccccc2c1"));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            theme::check(ui, &mut self.sketch.replace, Face::Regular.text("Replace current structure", 11.0, theme::INK2));
-            if wide(ui, "Insert at Canvas", Look::MAIN).clicked() || enter {
+            theme::check(ui, &mut self.sketch.replace, Face::Regular.text("Replace current structure", 11.0, theme::ink2()));
+            if wide(ui, "Insert at Canvas", Look::main()).clicked() || enter {
                 self.insert_typed(self.sketch.replace);
             }
             rule(ui);
             title(ui, "Export & Hand-Off");
             ui.add_enabled_ui(self.has_structure(), |ui| {
                 let extra = Extra { icon: Some(icons::EXPORT), ..Extra::default() };
-                if button_with(ui, "Export Options...", Look::PLAIN, extra).on_hover_text("MOL, CDXML, SVG or PDF").clicked() {
+                if button_with(ui, "Export Options...", Look::plain(), extra).on_hover_text("MOL, CDXML, SVG or PDF").clicked() {
                     self.ask_structure();
                 }
             });
@@ -1130,24 +1141,24 @@ impl BondSmith {
             title(ui, "Med-Chem");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let open = self.sketch.med_chem;
-                if button(ui, if open { "Hide" } else { "Show" }, Look::LINK).clicked() {
+                if button(ui, if open { "Hide" } else { "Show" }, Look::link()).clicked() {
                     self.sketch.med_chem = !open;
                 }
                 theme::pill(
                     ui,
                     format!("QED {:.2}", d.qed),
                     Face::Mono.size(9.5),
-                    theme::INK2,
-                    Color32::WHITE,
-                    theme::LINE,
+                    theme::ink2(),
+                    theme::raised(),
+                    theme::line(),
                     99,
                 );
                 let (text, ink) = if d.lipinski_pass {
-                    ("Ro5 \u{2713}".into(), theme::OK)
+                    ("Ro5 \u{2713}".into(), theme::ok())
                 } else {
-                    (format!("Ro5 {}", d.lipinski_violations), theme::WARNING)
+                    (format!("Ro5 {}", d.lipinski_violations), theme::warning())
                 };
-                theme::pill(ui, text, Face::Mono.size(9.5), ink, Color32::WHITE, ink, 99)
+                theme::pill(ui, text, Face::Mono.size(9.5), ink, theme::raised(), ink, 99)
                     .on_hover_text("Lipinski's rule of five");
             });
         });
@@ -1166,7 +1177,7 @@ impl BondSmith {
                 fact(ui, &format!("pKa, {} ({})", k.group, k.kind), &format!("about {:.1}", k.value));
             }
             for a in &d.structural_alerts {
-                ui.label(Face::Medium.text(&a.name, 11.0, theme::WARNING)).on_hover_text(&a.description);
+                ui.label(Face::Medium.text(&a.name, 11.0, theme::warning())).on_hover_text(&a.description);
             }
         });
     }
@@ -1255,8 +1266,8 @@ impl BondSmith {
         if !self.has_structure() {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.4);
-                ui.label(Face::Regular.text("Assigning needs a structure.", 12.5, theme::GRAY));
-                if button(ui, "Draw the Structure", Look::MAIN).clicked() {
+                ui.label(Face::Regular.text("Assigning needs a structure.", 12.5, theme::gray()));
+                if button(ui, "Draw the Structure", Look::main()).clicked() {
                     self.draw();
                 }
             });
@@ -1275,11 +1286,7 @@ impl BondSmith {
         for l in self.links.iter().filter(|_| !self.two && !self.lcms) {
             if let Some(c) = l.atom_id.parse().ok().and_then(|id| place(g, id)) {
                 let on = picked == Some(&l.multiplet_id);
-                let fill = if on {
-                    Color32::from_rgb(0xbd, 0xd0, 0xf8)
-                } else {
-                    Color32::from_rgb(0xd9, 0xf2, 0xe8)
-                };
+                let fill = if on { theme::soft(0x00bd_d0f8) } else { theme::soft(0x00d9_f2e8) };
                 p.circle_filled(paper.at(c), size, fill);
             }
         }
@@ -1314,18 +1321,18 @@ impl BondSmith {
             let text = p.layout_no_wrap(
                 format!("\u{3b4} {:.2}", e.shift_ppm),
                 Face::MonoBold.size(9.5),
-                theme::ESTIMATE,
+                theme::estimate(),
             );
             let pill = Rect::from_center_size(at, text.size() + vec2(12.0, 4.0));
             pills.push(pill);
             p.rect(
                 pill,
                 7.0,
-                Color32::from_rgb(0xf5, 0xf4, 0xfe),
-                Stroke::new(1.0, Color32::from_rgb(0xcb, 0xc8, 0xf3)),
+                theme::soft(0x00f5_f4fe),
+                Stroke::new(1.0, theme::soft(0x00cb_c8f3)),
                 StrokeKind::Inside,
             );
-            p.galley(pill.min + vec2(6.0, 2.0), text, theme::ESTIMATE);
+            p.galley(pill.min + vec2(6.0, 2.0), text, theme::estimate());
         }
         if self.two || self.lcms {
             return;
@@ -1337,7 +1344,7 @@ impl BondSmith {
         };
         let Some(id) = r.hover_pos().or(r.interact_pointer_pos()).and_then(nearest) else { return };
         if let Some(c) = place(g, id) {
-            p.circle_stroke(paper.at(c), size, Stroke::new(1.5, theme::SELECTION));
+            p.circle_stroke(paper.at(c), size, Stroke::new(1.5, theme::selection()));
         }
         ui.set_cursor_icon(CursorIcon::PointingHand);
         if r.clicked() {
@@ -1401,12 +1408,12 @@ impl BondSmith {
         ui.horizontal(|ui| {
             title(ui, &format!("Proposed Matches \u{b7} {} pairs", self.sketch.suggestions.len()));
             let text = "From shifts estimated with increments: a place to start, not a proof.";
-            ui.label(Face::Regular.text(text, 10.5, theme::GRAY));
+            ui.label(Face::Regular.text(text, 10.5, theme::gray()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button(ui, "Accept All", Look::MAIN).clicked() {
+                if button(ui, "Accept All", Look::main()).clicked() {
                     self.accept_all();
                 }
-                if button(ui, "Hide Matches", Look::PLAIN).clicked() {
+                if button(ui, "Hide Matches", Look::plain()).clicked() {
                     self.sketch.suggestions.clear();
                 }
             });
@@ -1422,8 +1429,8 @@ impl BondSmith {
                 p.rect(
                     rect,
                     7.0,
-                    Color32::WHITE,
-                    Stroke::new(1.0, if r.contains_pointer() { theme::SELECTION } else { theme::LINE }),
+                    theme::raised(),
+                    Stroke::new(1.0, if r.contains_pointer() { theme::selection() } else { theme::line() }),
                     StrokeKind::Inside,
                 );
                 let m = self.multiplets.iter().find(|m| m.id == s.multiplet_id);
@@ -1434,7 +1441,7 @@ impl BondSmith {
                     self.name_atoms(&s.atom_ids)
                 );
                 let left = rect.left_center() + vec2(10.0, 0.0);
-                p.text(left, Align2::LEFT_CENTER, first, Face::MonoBold.size(11.0), theme::TEXT);
+                p.text(left, Align2::LEFT_CENTER, first, Face::MonoBold.size(11.0), theme::text());
                 let off = s.experimental_ppm - s.predicted_ppm;
                 let second = format!(
                     "\u{3b4} exp {:.2} vs \u{3b4} pred {:.2} (\u{394}\u{3b4} {off:+.2})",
@@ -1445,17 +1452,22 @@ impl BondSmith {
                     Align2::CENTER_CENTER,
                     second,
                     Face::Mono.size(11.0),
-                    theme::INK2,
+                    theme::ink2(),
                 );
                 let (word, ink) = match off.abs() {
-                    d if d <= limits.0 => ("High", theme::OK),
-                    d if d <= limits.1 => ("Good", theme::SELECTION),
-                    _ => ("Check", theme::WARNING),
+                    d if d <= limits.0 => ("High", theme::ok()),
+                    d if d <= limits.1 => ("Good", theme::selection()),
+                    _ => ("Check", theme::warning()),
                 };
                 let inside = egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 3.0)));
                 let mut ui = ui.new_child(inside.layout(egui::Layout::right_to_left(egui::Align::Center)));
-                let look =
-                    Look { font: Face::Semibold, size: 10.5, high: 20.0, fill: theme::PANEL, ..Look::PLAIN };
+                let look = Look {
+                    font: Face::Semibold,
+                    size: 10.5,
+                    high: 20.0,
+                    fill: theme::panel(),
+                    ..Look::plain()
+                };
                 if button(&mut ui, "Accept", look).clicked() {
                     take = Some(i);
                 }
@@ -1492,7 +1504,7 @@ impl BondSmith {
                     "Provenance",
                     "",
                 ] {
-                    ui.label(Face::Semibold.text(name, 11.0, theme::GRAY));
+                    ui.label(Face::Semibold.text(name, 11.0, theme::gray()));
                 }
                 ui.end_row();
                 for m in &self.multiplets {
@@ -1516,9 +1528,9 @@ impl BondSmith {
                         ui.label("");
                         ui.label("");
                     } else {
-                        ui.label(Face::Semibold.text(names, 12.0, theme::OK));
+                        ui.label(Face::Semibold.text(names, 12.0, theme::ok()));
                         ui.label(small(origin));
-                        if button(ui, "Remove", Look::LINK).clicked() {
+                        if button(ui, "Remove", Look::link()).clicked() {
                             free = Some(m.id.clone());
                         }
                     }
@@ -1531,7 +1543,7 @@ impl BondSmith {
                     ui.label(Face::Regular.text(
                         "No multiplets yet. Click Auto-Pick Multiplets, pick one, and click its atoms.",
                         12.0,
-                        theme::GRAY,
+                        theme::gray(),
                     ));
                 });
             }

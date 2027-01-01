@@ -1,37 +1,112 @@
 //! Colors and controls.
 
+use std::cell::Cell;
+
 use egui::{Color32, CornerRadius, FontId, RichText, Stroke, Ui, vec2};
 
-// The light colors of BondSmith's desktop program (`apps/desktop/src/styles/tokens.css`).
+thread_local! {
+    /// The window is drawn by one thread, and by each of the tests in a thread of its own.
+    static DARK: Cell<bool> = const { Cell::new(false) };
+}
 
-/// What to do next, and what is chosen in the panels. Never used for marks in a picture.
-pub const PRIMARY: Color32 = Color32::from_rgb(0xc8, 0x1e, 0x32);
-/// Text on a light tint of it.
-pub const PRIMARY_INK: Color32 = Color32::from_rgb(0xa3, 0x17, 0x2a);
-/// Marks under the mouse in a picture. Red there means a peak, or something that goes away.
-pub const SELECTION: Color32 = Color32::from_rgb(0x25, 0x63, 0xeb);
-pub const CHROME: Color32 = Color32::from_rgb(0xf7, 0xf6, 0xf2);
-pub const PANEL: Color32 = Color32::from_rgb(0xfb, 0xfa, 0xf7);
-pub const LIGHT: Color32 = Color32::from_rgb(0xec, 0xea, 0xe4);
-pub const LINE: Color32 = Color32::from_rgb(0xe4, 0xe2, 0xdb);
-pub const STRONG_LINE: Color32 = Color32::from_rgb(0xcf, 0xcc, 0xc3);
-pub const TEXT: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
-pub const GRAY: Color32 = Color32::from_rgb(0x59, 0x5c, 0x64);
-pub const ERROR: Color32 = Color32::from_rgb(0xb9, 0x1c, 0x1c);
-pub const TRACE: Color32 = TEXT;
-/// [`PRIMARY`] as a light tint on the panels.
-pub const TINT: Color32 = Color32::from_rgb(0xf6, 0xe1, 0xe1);
-pub const TINT_LINE: Color32 = Color32::from_rgb(0xe3, 0x9a, 0xa3);
+#[must_use]
+pub fn is_dark() -> bool {
+    DARK.get()
+}
 
-/// Text of less weight than [`TEXT`], such as on buttons.
-pub const INK2: Color32 = Color32::from_rgb(0x45, 0x47, 0x4d);
-pub const SEGMENTED: Color32 = Color32::from_rgb(0xeb, 0xe9, 0xe3);
-pub const OK: Color32 = Color32::from_rgb(0x15, 0x73, 0x47);
-pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
-/// Lines and text of the axes in a picture.
-pub const AXIS: Color32 = Color32::from_rgb(0x8a, 0x8f, 0x99);
-pub const AXIS_TEXT: Color32 = Color32::from_rgb(0x4a, 0x4f, 0x58);
-pub const GRID: Color32 = Color32::from_rgb(0xea, 0xea, 0xea);
+const fn rgb(c: u32) -> Color32 {
+    let [_, r, g, b] = c.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+fn pick(light: u32, dark: u32) -> Color32 {
+    rgb(if is_dark() { dark } else { light })
+}
+
+/// Colors in light and in dark, as in BondSmith's desktop program (`styles/tokens.css` and
+/// `theme.ts` in `apps/desktop/src`).
+macro_rules! colors {
+    ($($(#[$doc:meta])* $name:ident $light:literal $dark:literal;)*) => {
+        $($(#[$doc])* #[must_use] pub fn $name() -> Color32 { pick($light, $dark) })*
+    };
+}
+
+colors! {
+    /// What to do next, and what is chosen in the panels. Never used for marks in a picture.
+    primary 0x00c8_1e32 0x00d9_2d3a;
+    /// Text on a tint of it.
+    primary_ink 0x00a3_172a 0x00ff_7a85;
+    /// Marks under the mouse in a picture. Red there means a peak, or something that goes away.
+    selection 0x0025_63eb 0x0060_a5fa;
+    chrome 0x00f7_f6f2 0x000c_0d10;
+    panel 0x00fb_faf7 0x0013_161c;
+    /// Under the mouse.
+    light 0x00ec_eae4 0x001f_232c;
+    line 0x00e4_e2db 0x0022_2630;
+    strong_line 0x00cf_ccc3 0x0034_3a47;
+    text 0x0011_1214 0x00ec_eef2;
+    gray 0x0059_5c64 0x0087_8d9a;
+    error 0x00b9_1c1c 0x00f8_7171;
+    trace 0x0011_1214 0x00ec_eef2;
+    /// [`primary`] as a tint on the panels.
+    tint 0x00f6_e1e1 0x0033_1a21;
+    tint_line 0x00e3_9aa3 0x007c_2931;
+    /// Text of less weight than [`text`], such as on buttons.
+    ink2 0x0045_474d 0x00b6_bbc6;
+    /// What buttons that exclude each other lie in.
+    trough 0x00eb_e9e3 0x000c_0d10;
+    ok 0x0015_7347 0x004a_de80;
+    warning 0x00b4_5309 0x00fb_bf24;
+    /// Lines and text of the axes in a picture.
+    axis 0x008a_8f99 0x005b_6170;
+    axis_text 0x004a_4f58 0x00a9_afbb;
+    grid 0x00ea_eaea 0x001d_1e21;
+    peak 0x00c8_1e32 0x00f2_5562;
+    integral 0x000f_766e 0x002d_d4bf;
+    multiplet 0x006a_3d9a 0x00c4_a5ec;
+    /// Shifts that are estimated, not measured.
+    estimate 0x005b_4fcf 0x00a5_a0f5;
+    positive 0x0000_72b2 0x0000_9e73;
+    negative 0x00d5_5e00 0x00e6_9f00;
+    /// What the drawing and the spectra are on.
+    paper 0x00ff_ffff 0x000c_0d10;
+    /// Buttons, fields and windows in front of others.
+    raised 0x00ff_ffff 0x001a_1e26;
+}
+
+/// A pale color for a background, given as it is in light. In dark it is as faint a hint of it.
+#[must_use]
+pub fn soft(pale: u32) -> Color32 {
+    let light = rgb(pale);
+    if !is_dark() {
+        return light;
+    }
+    let less = [light.r(), light.g(), light.b()].map(|c| 255.0 - f32::from(c));
+    let most = less.iter().copied().fold(1.0, f32::max);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let [r, g, b] = less.map(|c| (255.0 - c / most * 255.0) as u8);
+    raised().lerp_to_gamma(Color32::from_rgb(r, g, b), 0.22 * (most / 40.0).clamp(0.25, 1.0))
+}
+
+/// A strong color for an icon, given as it is in light.
+#[must_use]
+pub fn vivid(c: u32) -> Color32 {
+    if is_dark() { rgb(c).lerp_to_gamma(Color32::WHITE, 0.35) } else { rgb(c) }
+}
+
+/// A color that the engine gives to lines and text of a drawing. Black is white on dark paper; all
+/// other colors mean something and stay.
+#[must_use]
+pub fn ink(c: Color32) -> Color32 {
+    if is_dark() && c.r() < 32 && c.g() < 32 && c.b() < 32 { text().gamma_multiply_u8(c.a()) } else { c }
+}
+
+/// As [`ink`], for what lies behind them: pale colors become hints.
+#[must_use]
+pub fn back(c: Color32) -> Color32 {
+    let bright = 0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b());
+    if is_dark() && bright > 0.72 * 255.0 { c.gamma_multiply(0.3) } else { ink(c) }
+}
 
 /// Names of the heavier weights of the window's typefaces.
 const MEDIUM: &str = "medium";
@@ -39,28 +114,22 @@ const SEMIBOLD: &str = "semibold";
 const BOLD: &str = "bold";
 const MONO_BOLD: &str = "mono-bold";
 
-pub const PEAK: Color32 = PRIMARY;
-pub const INTEGRAL: Color32 = Color32::from_rgb(0x0f, 0x76, 0x6e);
-pub const MULTIPLET: Color32 = Color32::from_rgb(0x6a, 0x3d, 0x9a);
-/// Shifts that are estimated, not measured.
-pub const ESTIMATE: Color32 = Color32::from_rgb(0x5b, 0x4f, 0xcf);
-pub const POSITIVE: Color32 = Color32::from_rgb(0x00, 0x72, 0xb2);
-pub const NEGATIVE: Color32 = Color32::from_rgb(0xd5, 0x5e, 0x00);
-
 /// For spectra shown together; told apart with any color vision (Okabe and Ito).
-pub const SERIES: [Color32; 7] = [
-    TRACE,
-    Color32::from_rgb(0xd5, 0x5e, 0x00),
-    Color32::from_rgb(0x00, 0x9e, 0x73),
-    Color32::from_rgb(0xcc, 0x79, 0xa7),
-    Color32::from_rgb(0x00, 0x72, 0xb2),
-    Color32::from_rgb(0xe6, 0x9f, 0x00),
-    Color32::from_rgb(0x56, 0xb4, 0xe9),
-];
+#[must_use]
+pub fn series() -> [Color32; 7] {
+    [
+        trace(),
+        rgb(0x00d5_5e00),
+        rgb(0x0000_9e73),
+        rgb(0x00cc_79a7),
+        pick(0x0000_72b2, 0x003b_9fd6),
+        rgb(0x00e6_9f00),
+        rgb(0x0056_b4e9),
+    ]
+}
 
 pub fn install(ctx: &egui::Context) {
     use egui::TextStyle::{Body, Button, Heading, Small};
-    ctx.set_theme(egui::Theme::Light);
     let mut fonts = egui::FontDefinitions::default();
     for (name, data) in [
         ("inter", &include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf")[..]),
@@ -89,36 +158,7 @@ pub fn install(ctx: &egui::Context) {
     family.extend(fonts.families[&egui::FontFamily::Proportional].iter().cloned());
     fonts.families.insert(egui::FontFamily::Name(name.into()), family);
     ctx.set_fonts(fonts);
-    let mut v = egui::Visuals::light();
-    v.panel_fill = PANEL;
-    v.window_fill = Color32::WHITE;
-    v.extreme_bg_color = Color32::WHITE;
-    v.window_corner_radius = CornerRadius::same(8);
-    v.selection.bg_fill = TINT;
-    v.selection.stroke = Stroke::new(1.0, PRIMARY_INK);
-    v.faint_bg_color = CHROME;
-    v.hyperlink_color = PRIMARY_INK;
-    v.error_fg_color = ERROR;
-    v.widgets.noninteractive.fg_stroke.color = TEXT;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-    for (look, fill, line) in [
-        (&mut v.widgets.inactive, Color32::WHITE, STRONG_LINE),
-        (&mut v.widgets.hovered, LIGHT, STRONG_LINE),
-        (&mut v.widgets.active, LIGHT, STRONG_LINE),
-        (&mut v.widgets.open, Color32::WHITE, GRAY),
-    ] {
-        (look.bg_fill, look.weak_bg_fill) = (fill, fill);
-        look.bg_stroke = Stroke::new(1.0, line);
-        look.fg_stroke = Stroke::new(1.2, TEXT);
-        look.corner_radius = CornerRadius::same(6);
-        look.expansion = 0.0;
-    }
-    // Tracks of sliders; buttons have the weak fill.
-    v.widgets.inactive.bg_fill = Color32::from_rgb(0xdd, 0xda, 0xd1);
-    v.slider_trailing_fill = true;
-    for theme in [egui::Theme::Light, egui::Theme::Dark] {
-        ctx.set_visuals_of(theme, v.clone());
-    }
+    look(ctx, false);
     ctx.all_styles_mut(|s| {
         for (style, size) in [(Body, 12.5), (Button, 12.5), (Heading, 15.0), (Small, 11.0)] {
             s.text_styles.insert(style, FontId::proportional(size));
@@ -127,6 +167,42 @@ pub fn install(ctx: &egui::Context) {
         s.spacing.interact_size.y = 24.0;
         s.spacing.item_spacing = vec2(6.0, 6.0);
     });
+}
+
+/// Change to the light or the dark colors.
+pub fn look(ctx: &egui::Context, dark: bool) {
+    DARK.set(dark);
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = self::panel();
+    v.window_fill = self::raised();
+    v.extreme_bg_color = self::raised();
+    v.window_corner_radius = CornerRadius::same(8);
+    v.selection.bg_fill = self::tint();
+    v.selection.stroke = Stroke::new(1.0, self::primary_ink());
+    v.faint_bg_color = self::chrome();
+    v.hyperlink_color = self::primary_ink();
+    v.error_fg_color = self::error();
+    v.widgets.noninteractive.fg_stroke.color = self::text();
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, self::line());
+    for (look, fill, line) in [
+        (&mut v.widgets.inactive, self::raised(), self::strong_line()),
+        (&mut v.widgets.hovered, self::light(), self::strong_line()),
+        (&mut v.widgets.active, self::light(), self::strong_line()),
+        (&mut v.widgets.open, self::raised(), self::gray()),
+    ] {
+        (look.bg_fill, look.weak_bg_fill) = (fill, fill);
+        look.bg_stroke = Stroke::new(1.0, line);
+        look.fg_stroke = Stroke::new(1.2, self::text());
+        look.corner_radius = CornerRadius::same(6);
+        look.expansion = 0.0;
+    }
+    // Tracks of sliders; buttons have the weak fill.
+    v.widgets.inactive.bg_fill = pick(0x00dd_dad1, 0x0034_3a47);
+    v.slider_trailing_fill = true;
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        ctx.set_visuals_of(theme, v.clone());
+    }
 }
 
 /// Weights and kinds of type.
@@ -176,72 +252,98 @@ const CLEAR: Color32 = Color32::TRANSPARENT;
 
 impl Look {
     /// The one thing to do next.
-    pub const MAIN: Self = Self {
-        font: Face::Medium,
-        size: 12.0,
-        ink: Color32::WHITE,
-        fill: PRIMARY,
-        line: PRIMARY,
-        radius: 6,
-        pad: vec2(10.0, 0.0),
-        high: 26.0,
-    };
-    pub const PLAIN: Self = Self {
-        size: 11.5,
-        ink: TEXT,
-        fill: Color32::WHITE,
-        line: STRONG_LINE,
-        pad: vec2(9.0, 0.0),
-        ..Self::MAIN
-    };
+    #[must_use]
+    pub fn main() -> Self {
+        Self {
+            font: Face::Medium,
+            size: 12.0,
+            ink: Color32::WHITE,
+            fill: primary(),
+            line: primary(),
+            radius: 6,
+            pad: vec2(10.0, 0.0),
+            high: 26.0,
+        }
+    }
+    #[must_use]
+    pub fn plain() -> Self {
+        Self {
+            size: 11.5,
+            ink: text(),
+            fill: raised(),
+            line: strong_line(),
+            pad: vec2(9.0, 0.0),
+            ..Self::main()
+        }
+    }
     /// In the bar at the top.
-    pub const CHROME: Self =
-        Self { size: 11.5, ink: INK2, fill: CLEAR, line: LINE, pad: vec2(8.0, 0.0), ..Self::MAIN };
+    #[must_use]
+    pub fn chrome() -> Self {
+        Self { size: 11.5, ink: ink2(), fill: CLEAR, line: line(), pad: vec2(8.0, 0.0), ..Self::main() }
+    }
     /// One of several tools or kinds in a row.
-    pub const OPTION: Self = Self {
-        size: 11.5,
-        ink: INK2,
-        fill: CLEAR,
-        line: CLEAR,
-        high: 22.0,
-        pad: vec2(9.0, 0.0),
-        ..Self::MAIN
-    };
-    pub const OPTION_ON: Self = Self { ink: PRIMARY_INK, fill: TINT, line: TINT_LINE, ..Self::OPTION };
+    #[must_use]
+    pub fn option() -> Self {
+        Self {
+            size: 11.5,
+            ink: ink2(),
+            fill: CLEAR,
+            line: CLEAR,
+            high: 22.0,
+            pad: vec2(9.0, 0.0),
+            ..Self::main()
+        }
+    }
+    #[must_use]
+    pub fn option_on() -> Self {
+        Self { ink: primary_ink(), fill: tint(), line: tint_line(), ..Self::option() }
+    }
     /// A small thing to do, beside a heading.
-    pub const LINK: Self = Self {
-        size: 10.5,
-        ink: PRIMARY_INK,
-        fill: TINT,
-        line: CLEAR,
-        radius: 5,
-        pad: vec2(6.0, 0.0),
-        high: 17.0,
-        ..Self::MAIN
-    };
+    #[must_use]
+    pub fn link() -> Self {
+        Self {
+            size: 10.5,
+            ink: primary_ink(),
+            fill: tint(),
+            line: CLEAR,
+            radius: 5,
+            pad: vec2(6.0, 0.0),
+            high: 17.0,
+            ..Self::main()
+        }
+    }
     /// Round at the ends.
-    pub const CHIP: Self = Self {
-        font: Face::Regular,
-        size: 11.0,
-        ink: INK2,
-        fill: PANEL,
-        line: LINE,
-        radius: 99,
-        pad: vec2(9.0, 0.0),
-        high: 20.0,
-    };
+    #[must_use]
+    pub fn chip() -> Self {
+        Self {
+            font: Face::Regular,
+            size: 11.0,
+            ink: ink2(),
+            fill: panel(),
+            line: line(),
+            radius: 99,
+            pad: vec2(9.0, 0.0),
+            high: 20.0,
+        }
+    }
     /// In the bar below a spectrum.
-    pub const ACTION: Self = Self {
-        size: 11.5,
-        ink: TEXT,
-        fill: CLEAR,
-        line: CLEAR,
-        radius: 99,
-        pad: vec2(9.0, 0.0),
-        high: 25.0,
-        ..Self::MAIN
-    };
-    pub const ACTION_ON: Self = Self { ink: PRIMARY_INK, fill: TINT, line: TINT_LINE, ..Self::ACTION };
+    #[must_use]
+    pub fn action() -> Self {
+        Self {
+            size: 11.5,
+            ink: text(),
+            fill: CLEAR,
+            line: CLEAR,
+            radius: 99,
+            pad: vec2(9.0, 0.0),
+            high: 25.0,
+            ..Self::main()
+        }
+    }
+    #[must_use]
+    pub fn action_on() -> Self {
+        Self { ink: primary_ink(), fill: tint(), line: tint_line(), ..Self::action() }
+    }
 }
 
 /// Keys as they are written on this kind of computer: `⇧⌘O`, or `Ctrl+Shift+O`.
@@ -274,8 +376,8 @@ pub fn button_with(ui: &mut Ui, text: &str, look: Look, x: Extra) -> egui::Respo
     const GAP: f32 = 5.0;
     let lay = |s: &str, font: FontId, color| ui.painter().layout_no_wrap(s.to_owned(), font, color);
     let words = lay(text, look.font.size(look.size), look.ink);
-    let key =
-        (!x.key.is_empty()).then(|| lay(x.key, Face::Mono.size(10.0), if x.framed { INK2 } else { GRAY }));
+    let key = (!x.key.is_empty())
+        .then(|| lay(x.key, Face::Mono.size(10.0), if x.framed { self::ink2() } else { self::gray() }));
     let caret = x.menu.then_some(7.0);
     let mut wide = words.size().x;
     let mut parts = usize::from(!text.is_empty());
@@ -307,17 +409,25 @@ pub fn button_with(ui: &mut Ui, text: &str, look: Look, x: Extra) -> egui::Respo
     if ui.is_rect_visible(rect) {
         let p = ui.painter().with_clip_rect(rect.expand(3.0).intersect(ui.clip_rect()));
         let pressed = r.is_pointer_button_down_on();
-        let fill = match (r.hovered() || pressed, look.fill) {
-            (false, f) => f,
-            (true, PRIMARY) => PRIMARY_INK,
-            (true, TINT) => TINT_LINE.gamma_multiply(0.45),
-            (true, _) => LIGHT,
+        let fill = if !r.hovered() && !pressed {
+            look.fill
+        } else if look.fill == self::primary() {
+            pick(0x00a3_172a, 0x00b7_1f2c)
+        } else if look.fill == self::tint() {
+            self::tint_line().gamma_multiply(0.45)
+        } else {
+            self::light()
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let radius = CornerRadius::same(look.radius.min((rect.height() / 2.0) as u8));
         p.rect(rect, radius, fill, Stroke::new(1.0, look.line), egui::StrokeKind::Inside);
         if r.has_focus() {
-            p.rect_stroke(rect.expand(1.5), radius, Stroke::new(1.5, SELECTION), egui::StrokeKind::Outside);
+            p.rect_stroke(
+                rect.expand(1.5),
+                radius,
+                Stroke::new(1.5, self::selection()),
+                egui::StrokeKind::Outside,
+            );
         }
         let mut left = rect.center().x - inner / 2.0;
         let middle = rect.center().y;
@@ -338,10 +448,16 @@ pub fn button_with(ui: &mut Ui, text: &str, look: Look, x: Extra) -> egui::Respo
             let w = k.size().x + if x.framed { 9.0 } else { 0.0 };
             if x.framed {
                 let cap = egui::Rect::from_center_size(egui::pos2(left + w / 2.0, middle), vec2(w, 17.0));
-                p.rect(cap, 4.0, Color32::WHITE, Stroke::new(1.0, STRONG_LINE), egui::StrokeKind::Inside);
+                p.rect(
+                    cap,
+                    4.0,
+                    self::raised(),
+                    Stroke::new(1.0, self::strong_line()),
+                    egui::StrokeKind::Inside,
+                );
             }
             let at = egui::pos2(left + (w - k.size().x) / 2.0, middle - k.size().y / 2.0);
-            p.galley(at, k, INK2);
+            p.galley(at, k, self::ink2());
             left += w + GAP;
         }
         let w = words.size().x;
@@ -374,16 +490,16 @@ pub fn icon_button(
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     let enabled = ui.is_enabled();
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
-    let fill = if on || r.hovered() { LIGHT } else { CLEAR };
+    let fill = if on || r.hovered() { self::light() } else { CLEAR };
     ui.painter().rect_filled(rect, 6.0, fill);
     if r.has_focus() {
-        ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, SELECTION), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, self::selection()), egui::StrokeKind::Inside);
     }
     let side = (size.y * 0.58).min(15.0);
     icon.paint(
         ui.painter(),
         egui::Rect::from_center_size(rect.center(), vec2(side, side)),
-        if on { TEXT } else { INK2 },
+        if on { self::text() } else { self::ink2() },
     );
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -392,8 +508,11 @@ pub fn icon_button(
 pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: T, all: &[(T, &str)], mono: bool) -> Option<T> {
     let mut picked = None;
     let room = ui.available_width();
-    let frame =
-        egui::Frame::new().fill(SEGMENTED).stroke(Stroke::new(1.0, LINE)).corner_radius(8).inner_margin(3.0);
+    let frame = egui::Frame::new()
+        .fill(self::trough())
+        .stroke(Stroke::new(1.0, self::line()))
+        .corner_radius(8)
+        .inner_margin(3.0);
     frame.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -407,9 +526,9 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: T, all: &[(T, &str)], mo
                     egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, on, *name)
                 });
                 let fill = if on {
-                    Color32::WHITE
+                    self::raised()
                 } else if r.hovered() {
-                    LIGHT
+                    self::light()
                 } else {
                     CLEAR
                 };
@@ -418,7 +537,7 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: T, all: &[(T, &str)], mo
                     ui.painter().rect_stroke(
                         rect,
                         6.0,
-                        Stroke::new(1.5, SELECTION),
+                        Stroke::new(1.5, self::selection()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -427,7 +546,7 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: T, all: &[(T, &str)], mo
                     (_, true) => Face::Semibold.size(11.5),
                     _ => Face::Medium.size(11.5),
                 };
-                let ink = if on { TEXT } else { INK2 };
+                let ink = if on { self::text() } else { self::ink2() };
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, name, font, ink);
                 if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
                     picked = Some(*value);
@@ -441,9 +560,9 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, now: T, all: &[(T, &str)], mo
 /// A name at the left and its value at the right.
 pub fn fact(ui: &mut Ui, name: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(Face::Regular.text(name, 11.5, GRAY));
+        ui.label(Face::Regular.text(name, 11.5, self::gray()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = Face::Mono.text(value, 11.5, TEXT);
+            let text = Face::Mono.text(value, 11.5, self::text());
             ui.add(egui::Label::new(text).truncate().selectable(true)).on_hover_text(value);
         });
     });
@@ -457,7 +576,7 @@ pub fn badge(
     ink: Color32,
     line: Color32,
 ) -> egui::Response {
-    pill(ui, text, font, ink, Color32::WHITE, line, 99)
+    pill(ui, text, font, ink, self::raised(), line, 99)
 }
 
 /// A few words in a colored frame that is just as high as they need.
@@ -534,17 +653,17 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: impl Into<RichText>) -> egui::Res
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, &name));
     let box_ = egui::Rect::from_center_size(rect.left_center() + vec2(7.5, 0.0), vec2(13.0, 13.0));
     let (fill, line) = match (*on, r.hovered()) {
-        (true, false) => (PRIMARY, PRIMARY),
-        (true, true) => (PRIMARY_INK, PRIMARY_INK),
-        (false, true) => (LIGHT, GRAY),
-        (false, false) => (Color32::WHITE, GRAY),
+        (true, false) => (self::primary(), self::primary()),
+        (true, true) => (self::primary_ink(), self::primary_ink()),
+        (false, true) => (self::light(), self::gray()),
+        (false, false) => (self::raised(), self::gray()),
     };
     ui.painter().rect(box_, 2.5, fill, Stroke::new(1.0, line), egui::StrokeKind::Inside);
     if r.has_focus() {
         ui.painter().rect_stroke(
             box_.expand(1.5),
             3.5,
-            Stroke::new(1.5, SELECTION),
+            Stroke::new(1.5, self::selection()),
             egui::StrokeKind::Outside,
         );
     }
@@ -553,37 +672,46 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: impl Into<RichText>) -> egui::Res
         let line = vec![c + vec2(-3.4, 0.2), c + vec2(-1.0, 2.7), c + vec2(3.5, -2.6)];
         ui.painter().add(egui::Shape::line(line, Stroke::new(1.8, Color32::WHITE)));
     }
-    ui.painter().galley(egui::pos2(rect.left() + 21.0, rect.center().y - words.size().y / 2.0), words, TEXT);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 21.0, rect.center().y - words.size().y / 2.0),
+        words,
+        self::text(),
+    );
     r
 }
 
 /// A button that stays down while what it stands for is on.
 pub fn toggle(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
-    button_with(ui, text, if on { Look::OPTION_ON } else { Look::OPTION }, Extra { on, ..Extra::default() })
+    button_with(
+        ui,
+        text,
+        if on { Look::option_on() } else { Look::option() },
+        Extra { on, ..Extra::default() },
+    )
 }
 
 /// The one thing to do next.
 pub fn main_button(ui: &mut Ui, text: &str) -> egui::Response {
-    button(ui, text, Look::MAIN)
+    button(ui, text, Look::main())
 }
 
 pub fn small(text: impl Into<String>) -> RichText {
-    RichText::new(text).small().color(GRAY)
+    RichText::new(text).small().color(self::gray())
 }
 
 /// A thin line between parts of a panel.
 pub fn rule(ui: &mut Ui) {
     ui.add_space(6.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, LINE);
+    ui.painter().rect_filled(rect, 0.0, self::line());
     ui.add_space(6.0);
 }
 
 /// Heading of a part of a panel, in small capitals. It is read out as it is written here.
 pub fn title(ui: &mut Ui, text: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_uppercase(), Face::Semibold.size(10.5), GRAY);
+    let galley = ui.painter().layout_no_wrap(text.to_uppercase(), Face::Semibold.size(10.5), self::gray());
     let (rect, r) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    ui.painter().galley(rect.min, galley, GRAY);
+    ui.painter().galley(rect.min, galley, self::gray());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     r
 }
@@ -591,7 +719,7 @@ pub fn title(ui: &mut Ui, text: &str) -> egui::Response {
 /// Heading of something smaller inside such a part.
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
-    ui.label(Face::Semibold.text(text, 10.5, GRAY));
+    ui.label(Face::Semibold.text(text, 10.5, self::gray()));
 }
 
 /// One of several that exclude each other.

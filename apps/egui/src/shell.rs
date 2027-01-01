@@ -285,6 +285,7 @@ impl BondSmith {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Y)) {
             self.step(false);
         }
+        self.selection_keys(ctx);
         let here = matches!(self.mode, Mode::Spectra | Mode::Assign) && !self.lcms;
         if ctx.egui_wants_keyboard_input() || !here {
             return;
@@ -373,12 +374,12 @@ impl BondSmith {
             if r.on_hover_text(tip(Do::Home)).clicked() {
                 self.run_command(Do::Home, &ctx);
             }
-            let r = button_with(ui, "File", Look::CHROME, Extra { menu: true, ..Extra::default() });
+            let r = button_with(ui, "File", Look::chrome(), Extra { menu: true, ..Extra::default() });
             egui::Popup::menu(&r).show(|ui| self.items(ui, &Self::FILE));
             ui.add_space(3.0);
             if self.dirty() {
                 let (dot, r) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.5, theme::PRIMARY);
+                ui.painter().circle_filled(dot.center(), 4.5, theme::primary());
                 r.on_hover_text("There are changes that are not saved");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -387,24 +388,27 @@ impl BondSmith {
                 if r.on_hover_text(tip(Do::Inspector)).clicked() {
                     self.run_command(Do::Inspector, &ctx);
                 }
-                ui.add_enabled_ui(false, |ui| icon_button(ui, icons::SUN, "Dark theme", size, false))
-                    .response
-                    .on_disabled_hover_text(NOT_YET);
-                let r = button(ui, &keys("K", false), Look::CHROME);
+                let (icon, name) =
+                    if theme::is_dark() { (icons::MOON, "Light theme") } else { (icons::SUN, "Dark theme") };
+                let r = icon_button(ui, icon, name, size, false);
+                if r.on_hover_text(format!("{name}\nWith Alt: as the computer's")).clicked() {
+                    self.dark = (!ui.input(|i| i.modifiers.alt)).then(|| !theme::is_dark());
+                }
+                let r = button(ui, &keys("K", false), Look::chrome());
                 if r.on_hover_text(Do::Commands.name()).clicked() {
                     self.run_command(Do::Commands, &ctx);
                 }
-                let r = button(ui, "?", Look { font: Face::Bold, size: 12.5, ..Look::CHROME });
+                let r = button(ui, "?", Look { font: Face::Bold, size: 12.5, ..Look::chrome() });
                 if r.on_hover_text(Do::Guide.name()).clicked() {
                     self.run_command(Do::Guide, &ctx);
                 }
                 let (line, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
-                ui.painter().rect_filled(line, 0.0, theme::STRONG_LINE);
+                ui.painter().rect_filled(line, 0.0, theme::strong_line());
 
                 let r = button_with(
                     ui,
                     "Export",
-                    Look::CHROME,
+                    Look::chrome(),
                     Extra { icon: Some(icons::EXPORT), menu: true, ..Extra::default() },
                 );
                 egui::Popup::menu(&r).show(|ui| {
@@ -422,7 +426,7 @@ impl BondSmith {
                 let r = button_with(
                     ui,
                     &format!("Style: {name}"),
-                    Look::CHROME,
+                    Look::chrome(),
                     Extra { menu: true, ..Extra::default() },
                 );
                 let r = r.on_hover_text("How structures are drawn, for which journal");
@@ -439,12 +443,12 @@ impl BondSmith {
                 });
                 if roomy {
                     if matches!(self.mode, Mode::Draw | Mode::Assign) {
-                        not_yet(ui, "3D", Look::CHROME);
+                        not_yet(ui, "3D", Look::chrome());
                     }
-                    if button(ui, "Examples", Look { size: 11.0, ..Look::CHROME }).clicked() {
+                    if button(ui, "Examples", Look { size: 11.0, ..Look::chrome() }).clicked() {
                         self.run_command(Do::Examples, &ctx);
                     }
-                    let r = button(ui, "Insert", Look { size: 11.0, ..Look::CHROME });
+                    let r = button(ui, "Insert", Look { size: 11.0, ..Look::chrome() });
                     if r.on_hover_text(tip(Do::Insert)).clicked() {
                         self.run_command(Do::Insert, &ctx);
                     }
@@ -454,11 +458,13 @@ impl BondSmith {
                 ui.add_space(6.0);
                 // What is left is for the name, which gives way first.
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let text = Face::Semibold.text(self.study_name(), 12.0, theme::TEXT);
+                    let text = Face::Semibold.text(self.study_name(), 12.0, theme::text());
                     ui.add(egui::Label::new(text).truncate());
                     if let Some(c) = self.compounds.iter().find(|c| c.active) {
-                        ui.label(Face::Regular.text("/", 12.5, theme::GRAY));
-                        ui.add(egui::Label::new(Face::Regular.text(&c.label, 12.0, theme::INK2)).truncate());
+                        ui.label(Face::Regular.text("/", 12.5, theme::gray()));
+                        ui.add(
+                            egui::Label::new(Face::Regular.text(&c.label, 12.0, theme::ink2())).truncate(),
+                        );
                     }
                 });
             });
@@ -466,7 +472,7 @@ impl BondSmith {
     }
 
     fn mode_tabs(&mut self, ui: &mut Ui) {
-        theme::behind(ui, (2.0, 26.0), 8, theme::SEGMENTED, theme::LINE, |ui| {
+        theme::behind(ui, (2.0, 26.0), 8, theme::trough(), theme::line(), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             // From right to left, as all of this side.
             for (mode, what) in
@@ -474,9 +480,9 @@ impl BondSmith {
             {
                 let on = self.mode == mode;
                 let (fill, ink) =
-                    if on { (Color32::WHITE, theme::TEXT) } else { (Color32::TRANSPARENT, theme::INK2) };
+                    if on { (theme::raised(), theme::text()) } else { (Color32::TRANSPARENT, theme::ink2()) };
                 let look =
-                    Look { size: 12.0, ink, fill, line: Color32::TRANSPARENT, high: 20.0, ..Look::CHROME };
+                    Look { size: 12.0, ink, fill, line: Color32::TRANSPARENT, high: 20.0, ..Look::chrome() };
                 let key = what.keys();
                 if button_with(ui, what.name(), look, Extra { key: &key, on, ..Extra::default() }).clicked() {
                     self.go(mode);
@@ -490,8 +496,8 @@ impl BondSmith {
         ui.horizontal_centered(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (text, ink, back) = match self.working() {
-                    Some((what, _)) => (format!("{what}..."), theme::SELECTION, Color32::from_rgb(0xe3, 0xea, 0xfb)),
-                    None => ("idle".to_owned(), theme::PRIMARY_INK, theme::TINT),
+                    Some((what, _)) => (format!("{what}..."), theme::selection(), theme::soft(0x00e3_eafb)),
+                    None => ("idle".to_owned(), theme::primary_ink(), theme::tint()),
                 };
                 theme::behind(ui, (6.0, 16.0), 8, back, back, |ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
@@ -501,15 +507,15 @@ impl BondSmith {
                 });
                 if self.mode == Mode::Draw {
                     let (name, tip) = if self.sketch.hover_keys { ("Hover keys: On", "Keys such as N, O or Delete change the atom under the mouse") } else { ("Hover keys: Off", "Keys do nothing to atoms") };
-                    let look = Look { font: Face::Regular, size: 11.0, high: 17.0, radius: 4, pad: vec2(6.0, 0.0), ..Look::CHROME };
+                    let look = Look { font: Face::Regular, size: 11.0, high: 17.0, radius: 4, pad: vec2(6.0, 0.0), ..Look::chrome() };
                     if button(ui, name, look).on_hover_text(tip).clicked() {
                         self.sketch.hover_keys = !self.sketch.hover_keys;
                     }
                     let bad = self.engine.properties.warnings.len();
                     let (text, ink) = match bad {
-                        0 => ("\u{2713} Valid".to_owned(), theme::OK),
-                        1 => ("1 warning".to_owned(), theme::WARNING),
-                        n => (format!("{n} warnings"), theme::WARNING),
+                        0 => ("\u{2713} Valid".to_owned(), theme::ok()),
+                        1 => ("1 warning".to_owned(), theme::warning()),
+                        n => (format!("{n} warnings"), theme::warning()),
                     };
                     theme::badge(ui, text, Face::Semibold.size(10.5), ink, ink);
                 }
@@ -517,7 +523,7 @@ impl BondSmith {
                 ui.add_enabled_ui(ready, |ui| self.command_field(ui));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     if !self.message.is_empty() {
-                        ui.label(Face::Regular.text(self.message.clone(), 11.0, theme::TEXT));
+                        ui.label(Face::Regular.text(self.message.clone(), 11.0, theme::text()));
                         ui.label(theme::small("\u{b7}"));
                     }
                     let hint = match self.mode {
@@ -536,18 +542,18 @@ impl BondSmith {
 
     /// Processing commands as in TopSpin, such as `lb 0.3; efp; apk`.
     fn command_field(&mut self, ui: &mut Ui) {
-        theme::behind(ui, (6.0, 19.0), 5, theme::PANEL, theme::LINE, |ui| {
+        theme::behind(ui, (6.0, 19.0), 5, theme::panel(), theme::line(), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let field = egui::TextEdit::singleline(&mut self.command)
                 .font(Face::Mono.size(10.5))
                 .frame(egui::Frame::NONE)
                 .desired_width(146.0)
-                .hint_text(Face::Mono.text("efp; apk; abs; lb 0.3", 10.5, theme::GRAY));
+                .hint_text(Face::Mono.text("efp; apk; abs; lb 0.3", 10.5, theme::gray()));
             let r = ui.add(field).on_hover_text("Processing commands, one or several with ; between: efp, apk, abs, lb 0.3, sref, pp, int, zf 2, xfb");
             if std::mem::take(&mut self.to_command) {
                 r.request_focus();
             }
-            ui.label(Face::MonoBold.text(":", 10.5, theme::PRIMARY));
+            ui.label(Face::MonoBold.text(":", 10.5, theme::primary()));
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 let text = std::mem::take(&mut self.command);
                 self.command_line(&text);
@@ -566,11 +572,11 @@ impl BondSmith {
                 let look = Look {
                     font: Face::Semibold,
                     size: 11.0,
-                    line: theme::TINT_LINE,
+                    line: theme::tint_line(),
                     radius: 6,
                     high: 20.0,
                     pad: vec2(8.0, 0.0),
-                    ..Look::LINK
+                    ..Look::link()
                 };
                 let r = button_with(ui, "New", look, Extra { icon: Some(icons::PLUS), ..Extra::default() });
                 if r.on_hover_text(format!("New Compound ({})", Do::NewCompound.keys())).clicked() {
@@ -602,24 +608,24 @@ impl BondSmith {
         let name = f.name.trim_end_matches(".chemz");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Study {name}")));
         let back = if f.active {
-            Color32::from_rgb(0xf1, 0xce, 0xd1)
+            theme::soft(0x00f1_ced1)
         } else if r.hovered() {
-            theme::LIGHT
+            theme::light()
         } else {
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, 6.0, back);
         let p = ui.painter().with_clip_rect(rect.with_max_x(rect.right() - 22.0));
-        theme::triangle(&p, rect.left_center() + vec2(10.0, 0.0), f.active, theme::GRAY);
+        theme::triangle(&p, rect.left_center() + vec2(10.0, 0.0), f.active, theme::gray());
         let text = p.text(
             rect.left_center() + vec2(22.0, 0.0),
             egui::Align2::LEFT_CENTER,
             name,
             Face::Semibold.size(12.0),
-            theme::TEXT,
+            theme::text(),
         );
         if f.dirty {
-            p.circle_filled(text.right_center() + vec2(9.0, 0.5), 4.0, theme::TEXT);
+            p.circle_filled(text.right_center() + vec2(9.0, 0.5), 4.0, theme::text());
         }
         let side = egui::Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), vec2(20.0, 20.0));
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(side));
@@ -640,7 +646,7 @@ impl BondSmith {
         let active = info.as_ref().is_some_and(|k| k.active);
         let only = self.compounds.len() < 2;
         let (fill, line) = if active {
-            (Color32::from_rgb(0xf7, 0xe8, 0xe7), theme::TINT_LINE)
+            (theme::soft(0x00f7_e8e7), theme::tint_line())
         } else {
             (Color32::TRANSPARENT, Color32::TRANSPARENT)
         };
@@ -653,7 +659,7 @@ impl BondSmith {
             ui.horizontal(|ui| {
                 let (box_, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                 let (back, ink) =
-                    if active { (theme::PRIMARY, Color32::WHITE) } else { (theme::LIGHT, theme::GRAY) };
+                    if active { (theme::primary(), Color32::WHITE) } else { (theme::light(), theme::gray()) };
                 ui.painter().rect_filled(box_, 5.0, back);
                 ui.painter().text(
                     box_.center(),
@@ -681,7 +687,7 @@ impl BondSmith {
                         }
                         return;
                     }
-                    let text = Face::Medium.text(&c.label, 12.0, theme::TEXT);
+                    let text = Face::Medium.text(&c.label, 12.0, theme::text());
                     let r = ui.add(egui::Label::new(text).truncate().selectable(false).sense(Sense::click()));
                     let r = r.on_hover_text("Click to open, double-click to rename");
                     if r.double_clicked() {
@@ -691,7 +697,7 @@ impl BondSmith {
                     }
                     let formula = info.as_ref().map_or("", |k| k.formula.as_str());
                     let text = if formula.is_empty() { "empty" } else { formula };
-                    ui.label(Face::Mono.text(text, 10.0, theme::GRAY));
+                    ui.label(Face::Mono.text(text, 10.0, theme::gray()));
                 });
                 if icon_button(ui, icons::DUPLICATE, "Duplicate Compound", vec2(20.0, 20.0), false)
                     .on_hover_text("Duplicate compound")
@@ -721,9 +727,10 @@ impl BondSmith {
                     ("\u{b9}\u{b3}C", c.spectra.iter().any(|s| s.dimension == "1d" && s.nucleus == "13C")),
                     ("MS", c.spectra.iter().any(|s| s.dimension == "lcms")),
                 ] {
-                    let (ink, line) = if there { (theme::OK, theme::OK) } else { (theme::GRAY, theme::LINE) };
+                    let (ink, line) =
+                        if there { (theme::ok(), theme::ok()) } else { (theme::gray(), theme::line()) };
                     let tip = if there { "This compound has it" } else { "This compound has none yet" };
-                    theme::pill(ui, name, Face::Mono.size(9.0), ink, Color32::WHITE, line, 4)
+                    theme::pill(ui, name, Face::Mono.size(9.0), ink, theme::raised(), line, 4)
                         .on_hover_text(tip);
                 }
             });
@@ -754,15 +761,15 @@ impl BondSmith {
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, format!("{name} {kind}"))
         });
         let (fill, ink, pale) = match (on, r.hovered()) {
-            (true, _) => (theme::PRIMARY, Color32::WHITE, Color32::from_rgb(0xf7, 0xd9, 0xdc)),
-            (false, true) => (theme::LIGHT, theme::TEXT, theme::GRAY),
-            (false, false) => (Color32::WHITE, theme::TEXT, theme::GRAY),
+            (true, _) => (theme::primary(), Color32::WHITE, Color32::from_rgb(0xf7, 0xd9, 0xdc)),
+            (false, true) => (theme::light(), theme::text(), theme::gray()),
+            (false, false) => (theme::raised(), theme::text(), theme::gray()),
         };
         ui.painter().rect(
             rect,
             6.0,
             fill,
-            Stroke::new(1.0, if on { theme::PRIMARY } else { theme::LINE }),
+            Stroke::new(1.0, if on { theme::primary() } else { theme::line() }),
             egui::StrokeKind::Inside,
         );
         let p = ui.painter().with_clip_rect(rect.with_max_x(rect.right() - 24.0));
@@ -788,7 +795,7 @@ impl BondSmith {
         );
         let side = egui::Rect::from_center_size(rect.right_center() - vec2(13.0, 0.0), vec2(18.0, 18.0));
         if on {
-            ui.painter().rect_filled(side, 5.0, Color32::WHITE);
+            ui.painter().rect_filled(side, 5.0, theme::raised());
         }
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(side));
         let x = icon_button(&mut inner, icons::CLOSE, "Remove Spectrum", vec2(18.0, 18.0), false);
@@ -808,7 +815,7 @@ impl BondSmith {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             for (name, smiles) in SAMPLES {
-                if button(ui, name, Look::CHIP).clicked() {
+                if button(ui, name, Look::chip()).clicked() {
                     self.insert_as_compound(name, smiles);
                 }
             }
@@ -821,7 +828,7 @@ impl BondSmith {
                 let name = t.label.replace('\u{2013}', "-");
                 let source = t.citation.replace('\u{2013}', "-");
                 let tip = format!("After {source}\ndoi.org/{}\n{}", t.doi, t.license_note);
-                if button(ui, &name, Look::CHIP).on_hover_text(tip).clicked() {
+                if button(ui, &name, Look::chip()).on_hover_text(tip).clicked() {
                     self.keep_look();
                     self.current = None;
                     if self.act(|e| e.insert_scheme_template(t.id)).is_some() {
@@ -835,20 +842,20 @@ impl BondSmith {
         });
         ui.add_space(6.0);
         let frame = egui::Frame::new()
-            .fill(Color32::WHITE)
-            .stroke(Stroke::new(1.0, theme::LINE))
+            .fill(theme::raised())
+            .stroke(Stroke::new(1.0, theme::line()))
             .corner_radius(7)
             .inner_margin(8.0);
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(Face::Bold.text(self.study_name(), 11.0, theme::INK2)).truncate());
+            ui.add(egui::Label::new(Face::Bold.text(self.study_name(), 11.0, theme::ink2())).truncate());
             let text = format!(
                 "{} new \u{b7} {} save \u{b7} {} open \u{b7} double-click to rename",
                 Do::NewCompound.keys(),
                 Do::Save.keys(),
                 Do::Open.keys()
             );
-            ui.label(Face::Regular.text(text, 11.0, theme::INK2));
+            ui.label(Face::Regular.text(text, 11.0, theme::ink2()));
         });
     }
 

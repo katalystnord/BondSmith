@@ -46,6 +46,11 @@ pub const SUN: Icon = Icon(
     "O 10 10 3.4 M 10 2.6 V 4.4 M 10 15.6 V 17.4 M 2.6 10 H 4.4 M 15.6 10 H 17.4 M 4.8 4.8 L 6 6 \
      M 14 14 L 15.2 15.2 M 4.8 15.2 L 6 14 M 14 6 L 15.2 4.8",
 );
+pub const MOON: Icon = Icon(
+    20.0,
+    1.5,
+    "M 15.8 11.8 C 11.2 13.4 6.8 9 8.3 4.2 C 2.4 6.2 2.4 14.6 8.4 16.2 C 11.8 17.1 14.8 15 15.8 11.8 Z",
+);
 pub const PLUS: Icon = Icon(20.0, 1.5, "M 10 4 V 16 M 4 10 H 16");
 pub const TRASH: Icon = Icon(20.0, 1.5, "M 4.5 6 H 15.5 M 8 6 V 4 H 12 V 6 M 6 6 L 6.8 16 H 13.2 L 14 6");
 pub const DUPLICATE: Icon = Icon(20.0, 1.5, "R 7 7 9 9 1.5 M 13 7 V 4.5 H 4 V 13.5 H 7");

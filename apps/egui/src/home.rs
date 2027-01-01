@@ -15,7 +15,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 struct Card {
     icon: Icon,
     /// Of the icon, and the tint behind it.
-    colors: (Color32, Color32),
+    /// Of the icon and behind it, in light.
+    colors: (u32, u32),
     title: &'static str,
     text: &'static str,
     /// What a click on the card does, and the key for it. `None`: not in this version.
@@ -27,7 +28,7 @@ struct Card {
 const CARDS: [Card; 6] = [
     Card {
         icon: icons::CARD_DRAW,
-        colors: (theme::PRIMARY_INK, rgb(0xf4, 0xe2, 0xe1)),
+        colors: (0x00a3_172a, 0x00f4_e2e1),
         title: "Draw & Reaction Schemes",
         text: "Hover-key organic CAD, arrows, brackets and stamps, ACS/RSC/Nature styles, and lossless `.cdx` / `.mol` / `.sdf`.",
         go: Some(Do::Draw),
@@ -40,7 +41,7 @@ const CARDS: [Card; 6] = [
     },
     Card {
         icon: icons::CARD_SPECTRA,
-        colors: (rgb(0x25, 0x63, 0xeb), rgb(0xe1, 0xe8, 0xf6)),
+        colors: (0x0025_63eb, 0x00e1_e8f6),
         title: "NMR & LC-MS Spectroscopy",
         text: "1D & 2D NMR (Bruker, Varian, JEOL, `.jdx`), also non-uniformly sampled, qNMR, Fulmer impurities, plus `.mzML` with ion traces and isotope check.",
         go: Some(Do::Spectra),
@@ -54,7 +55,7 @@ const CARDS: [Card; 6] = [
     },
     Card {
         icon: icons::CARD_LOOKUP,
-        colors: (rgb(0x0d, 0x94, 0x88), rgb(0xdf, 0xee, 0xea)),
+        colors: (0x000d_9488, 0x00df_eeea),
         title: "Open Lookup (Precedents & Patents)",
         text: "Search proven flask & HTE reaction conditions, patent novelty, and BMRB reference `\u{b9}H`/`\u{b9}\u{b3}C` NMR.",
         go: None,
@@ -63,7 +64,7 @@ const CARDS: [Card; 6] = [
     },
     Card {
         icon: icons::CARD_ASSIGN,
-        colors: (rgb(0x93, 0x33, 0xea), rgb(0xee, 0xe2, 0xf6)),
+        colors: (0x0093_33ea, 0x00ee_e2f6),
         title: "Assign & Elucidation (CASE)",
         text: "Split structure-to-spectrum assignment, 1-click Hungarian peak matching, and shift prediction.",
         go: Some(Do::Assign),
@@ -72,7 +73,7 @@ const CARDS: [Card; 6] = [
     },
     Card {
         icon: icons::CARD_REPORT,
-        colors: (rgb(0xd9, 0x77, 0x06), rgb(0xf7, 0xe9, 0xd9)),
+        colors: (0x00d9_7706, 0x00f7_e9d9),
         title: "Supporting Info & Reviewer #2",
         text: "Compile publication-ready SI PDFs, experimental `.docx` text, and NMReData with automated pre-flight checks.",
         go: None,
@@ -81,7 +82,7 @@ const CARDS: [Card; 6] = [
     },
     Card {
         icon: icons::CARD_AI,
-        colors: (rgb(0x16, 0xa3, 0x4a), rgb(0xe0, 0xef, 0xe3)),
+        colors: (0x0016_a34a, 0x00e0_efe3),
         title: "AI Chemistry Copilot",
         text: "Ask about structures and spectra with a Claude, ChatGPT or Gemini account, or offline with Ollama.",
         go: None,
@@ -166,11 +167,11 @@ impl BondSmith {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             let (logo, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-            icons::LOGO.paint(ui.painter(), logo, theme::PRIMARY);
+            icons::LOGO.paint(ui.painter(), logo, theme::primary());
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(Face::Bold.text("BondSmith", 14.0, theme::TEXT));
-                ui.label(Face::Mono.text(format!("v{}", env!("CARGO_PKG_VERSION")), 10.0, theme::GRAY));
+                ui.label(Face::Bold.text("BondSmith", 14.0, theme::text()));
+                ui.label(Face::Mono.text(format!("v{}", env!("CARGO_PKG_VERSION")), 10.0, theme::gray()));
             });
         });
         ui.add_space(8.0);
@@ -208,20 +209,20 @@ impl BondSmith {
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
-                ui.label(Face::Regular.text("Jump back anytime", 11.0, theme::GRAY));
+                ui.label(Face::Regular.text("Jump back anytime", 11.0, theme::gray()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     theme::pill(
                         ui,
                         Do::Home.keys(),
                         Face::Mono.size(10.0),
-                        theme::GRAY,
-                        Color32::WHITE,
-                        theme::LINE,
+                        theme::gray(),
+                        theme::raised(),
+                        theme::line(),
                         4,
                     );
                 });
             });
-            let text = Face::Regular.text("Show Home on startup", 11.0, theme::INK2);
+            let text = Face::Regular.text("Show Home on startup", 11.0, theme::ink2());
             theme::check(ui, &mut self.start_at_home, text);
             ui.add_space(4.0);
             line(ui);
@@ -246,7 +247,7 @@ impl BondSmith {
                             ui.label(Face::Regular.text(
                                 "Click any card to jump straight in",
                                 11.5,
-                                theme::GRAY,
+                                theme::gray(),
                             ));
                         });
                         self.cards(ui);
@@ -260,7 +261,7 @@ impl BondSmith {
                             && button(
                                 ui,
                                 "All Examples \u{2192}",
-                                Look { size: 11.5, fill: Color32::TRANSPARENT, ..Look::LINK },
+                                Look { size: 11.5, fill: Color32::TRANSPARENT, ..Look::link() },
                             )
                             .clicked()
                         {
@@ -279,12 +280,12 @@ impl BondSmith {
         let art = wide > 760.0;
         let (rect, _) = ui.allocate_exact_size(vec2(wide, 212.0), Sense::hover());
         let p = ui.painter().clone();
-        p.rect(rect, 12.0, theme::PANEL, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+        p.rect(rect, 12.0, theme::panel(), Stroke::new(1.0, theme::line()), StrokeKind::Inside);
         // Crop marks in the corners.
         let inner = rect.shrink(9.0);
         for (x, dx) in [(inner.left(), 10.0), (inner.right(), -10.0)] {
             for (y, dy) in [(inner.top(), 10.0), (inner.bottom(), -10.0)] {
-                let stroke = Stroke::new(1.0, theme::TINT_LINE);
+                let stroke = Stroke::new(1.0, theme::tint_line());
                 p.line_segment([pos2(x, y), pos2(x + dx, y)], stroke);
                 p.line_segment([pos2(x, y), pos2(x, y + dy)], stroke);
             }
@@ -304,24 +305,24 @@ impl BondSmith {
                 ui,
                 text,
                 Face::Semibold.size(10.5),
-                theme::PRIMARY_INK,
-                theme::TINT,
-                theme::TINT_LINE,
+                theme::primary_ink(),
+                theme::tint(),
+                theme::tint_line(),
                 99,
             );
             let engine = if self.engine.properties.rdkit_ready { "RDKit Ready" } else { "Pure-Rust Engine" };
-            theme::badge(ui, engine, Face::Semibold.size(10.5), theme::INK2, theme::LINE);
-            theme::badge(ui, "Pure-Rust Window", Face::Semibold.size(10.5), theme::INK2, theme::LINE);
+            theme::badge(ui, engine, Face::Semibold.size(10.5), theme::ink2(), theme::line());
+            theme::badge(ui, "Pure-Rust Window", Face::Semibold.size(10.5), theme::ink2(), theme::line());
         });
-        ui.label(Face::Bold.text("What are you working on today?", 22.0, theme::TEXT));
+        ui.label(Face::Bold.text("What are you working on today?", 22.0, theme::text()));
         let text = "Choose a studio module below to start drawing, processing raw NMR & LC-MS data, or assigning signals to atoms.";
-        ui.label(prose(text, 13.0, theme::INK2, text_wide.min(660.0), 19.5));
+        ui.label(prose(text, 13.0, theme::ink2(), text_wide.min(660.0), 19.5));
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let look = Look { size: 12.0, high: 27.0, pad: vec2(13.0, 0.0), ..Look::CHROME };
+            let look = Look { size: 12.0, high: 27.0, pad: vec2(13.0, 0.0), ..Look::chrome() };
             let ctx = ui.ctx().clone();
-            if button(ui, "New Structure Canvas", Look { high: 27.0, pad: vec2(13.0, 0.0), ..Look::MAIN })
+            if button(ui, "New Structure Canvas", Look { high: 27.0, pad: vec2(13.0, 0.0), ..Look::main() })
                 .clicked()
             {
                 if self.has_structure() {
@@ -343,7 +344,7 @@ impl BondSmith {
             }
         });
         let tip = "Tip: Drop any `.chemz`, `.cdx`, `.mol`, `.sdf`, `.jdx`, `.mzML`, or Bruker folder anywhere on this window to open directly.";
-        ui.label(prose(tip, 11.0, theme::GRAY, text_wide, 15.0));
+        ui.label(prose(tip, 11.0, theme::gray(), text_wide, 15.0));
     }
 
     fn cards(&mut self, ui: &mut Ui) {
@@ -353,25 +354,33 @@ impl BondSmith {
             let r =
                 ui.interact(rect, ui.id().with(card.title), if on { Sense::click() } else { Sense::hover() });
             r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, card.title));
-            let edge = if on && r.hovered() { theme::TINT_LINE } else { theme::LINE };
-            ui.painter().rect(rect, 10.0, theme::PANEL, Stroke::new(1.0, edge), StrokeKind::Inside);
+            let edge = if on && r.hovered() { theme::tint_line() } else { theme::line() };
+            ui.painter().rect(rect, 10.0, theme::panel(), Stroke::new(1.0, edge), StrokeKind::Inside);
             let mut inside = room_in(ui, rect.shrink2(vec2(16.0, 15.0)));
             let ui = &mut inside;
             ui.spacing_mut().item_spacing = vec2(5.0, 8.0);
             let wide = ui.available_width();
             ui.horizontal(|ui| {
                 let (tile, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                ui.painter().rect_filled(tile, 8.0, card.colors.1);
-                card.icon.paint(ui.painter(), tile.shrink(7.0), card.colors.0);
+                ui.painter().rect_filled(tile, 8.0, theme::soft(card.colors.1));
+                card.icon.paint(ui.painter(), tile.shrink(7.0), theme::vivid(card.colors.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let text = if on { theme::keys(card.key, false) } else { "Not in this version".into() };
-                    theme::pill(ui, text, Face::Mono.size(10.0), theme::GRAY, Color32::WHITE, theme::LINE, 4);
+                    theme::pill(
+                        ui,
+                        text,
+                        Face::Mono.size(10.0),
+                        theme::gray(),
+                        theme::raised(),
+                        theme::line(),
+                        4,
+                    );
                 });
             });
-            ui.add(egui::Label::new(Face::Bold.text(card.title, 14.0, theme::TEXT)).selectable(false));
+            ui.add(egui::Label::new(Face::Bold.text(card.title, 14.0, theme::text())).selectable(false));
             ui.allocate_ui(vec2(wide, 54.0), |ui| {
                 ui.set_min_height(54.0);
-                ui.add(egui::Label::new(prose(card.text, 12.0, theme::INK2, wide, 17.8)).selectable(false));
+                ui.add(egui::Label::new(prose(card.text, 12.0, theme::ink2(), wide, 17.8)).selectable(false));
             });
             // At the lower edge, as in the cards beside it.
             let low = Rect::from_min_max(
@@ -388,12 +397,12 @@ impl BondSmith {
                 let ui = &mut low;
                 ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
                 for (i, (name, what)) in card.chips.iter().enumerate() {
-                    let look = Look { size: 11.0, high: 24.0, line: theme::LINE, ..Look::PLAIN };
+                    let look = Look { size: 11.0, high: 24.0, line: theme::line(), ..Look::plain() };
                     let main = Look {
                         font: Face::Semibold,
-                        fill: theme::TINT,
-                        line: theme::TINT_LINE,
-                        ink: theme::PRIMARY_INK,
+                        fill: theme::tint(),
+                        line: theme::tint_line(),
+                        ink: theme::primary_ink(),
                         ..look
                     };
                     let look = if i == 0 { main } else { look };
@@ -419,25 +428,29 @@ impl BondSmith {
         for (rect, e) in grid(ui, &EXAMPLES, 380.0, 2, 10.0, 130.0) {
             let r = ui.interact(rect, ui.id().with(e.id), Sense::click());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, e.go));
-            let edge = if r.hovered() { theme::TINT_LINE } else { theme::LINE };
-            ui.painter().rect(rect, 9.0, theme::PANEL, Stroke::new(1.0, edge), StrokeKind::Inside);
+            let edge = if r.hovered() { theme::tint_line() } else { theme::line() };
+            ui.painter().rect(rect, 9.0, theme::panel(), Stroke::new(1.0, edge), StrokeKind::Inside);
             let mut inside = room_in(ui, rect.shrink2(vec2(15.0, 13.0)));
             let ui = &mut inside;
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             let wide = ui.available_width();
             ui.horizontal(|ui| {
-                theme::badge(ui, e.tag, Face::Semibold.size(10.0), theme::INK2, theme::LINE);
+                theme::badge(ui, e.tag, Face::Semibold.size(10.0), theme::ink2(), theme::line());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(Face::Mono.text(e.meta, 10.5, theme::GRAY));
+                    ui.label(Face::Mono.text(e.meta, 10.5, theme::gray()));
                 });
             });
             ui.add(
-                egui::Label::new(Face::Bold.text(e.title, 12.5, theme::TEXT)).selectable(false).truncate(),
+                egui::Label::new(Face::Bold.text(e.title, 12.5, theme::text())).selectable(false).truncate(),
             );
-            ui.add(egui::Label::new(prose(e.text, 11.5, theme::INK2, wide, 16.5)).selectable(false));
+            ui.add(egui::Label::new(prose(e.text, 11.5, theme::ink2(), wide, 16.5)).selectable(false));
             ui.add(
-                egui::Label::new(Face::Semibold.text(format!("{} \u{2192}", e.go), 11.5, theme::PRIMARY_INK))
-                    .selectable(false),
+                egui::Label::new(Face::Semibold.text(
+                    format!("{} \u{2192}", e.go),
+                    11.5,
+                    theme::primary_ink(),
+                ))
+                .selectable(false),
             );
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.open_example(e.id);
@@ -469,14 +482,14 @@ fn grid<'a, T>(
 
 fn section(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(Face::Bold.text(title, 14.0, theme::TEXT));
+        ui.label(Face::Bold.text(title, 14.0, theme::text()));
         ui.with_layout(Layout::right_to_left(Align::Center), right);
     });
 }
 
 fn line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::LINE);
+    ui.painter().rect_filled(rect, 0.0, theme::line());
 }
 
 /// One line of the list at the left.
@@ -485,14 +498,14 @@ fn nav(ui: &mut Ui, icon: Icon, text: &str, key: &str, on: bool, dot: bool) -> e
     let enabled = ui.is_enabled();
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, text));
     let (fill, ink, font) = match (on, r.hovered()) {
-        (true, _) => (rgb(0xf5, 0xe3, 0xe2), theme::PRIMARY_INK, Face::Semibold),
-        (_, true) => (theme::LIGHT, theme::TEXT, Face::Medium),
-        _ => (Color32::TRANSPARENT, theme::INK2, Face::Medium),
+        (true, _) => (theme::soft(0x00f5_e3e2), theme::primary_ink(), Face::Semibold),
+        (_, true) => (theme::light(), theme::text(), Face::Medium),
+        _ => (Color32::TRANSPARENT, theme::ink2(), Face::Medium),
     };
     let p = ui.painter().with_clip_rect(rect.expand(2.0).intersect(ui.clip_rect()));
     p.rect_filled(rect, 7.0, fill);
     if r.has_focus() {
-        p.rect_stroke(rect, 7.0, Stroke::new(1.5, theme::SELECTION), StrokeKind::Inside);
+        p.rect_stroke(rect, 7.0, Stroke::new(1.5, theme::selection()), StrokeKind::Inside);
     }
     icon.paint(&p, Rect::from_center_size(rect.left_center() + vec2(17.5, 0.0), vec2(15.0, 15.0)), ink);
     let cut = p.with_clip_rect(rect.with_max_x(rect.right() - 20.0));
@@ -503,11 +516,11 @@ fn nav(ui: &mut Ui, icon: Icon, text: &str, key: &str, on: bool, dot: bool) -> e
             egui::Align2::RIGHT_CENTER,
             key,
             Face::Mono.size(10.0),
-            theme::GRAY,
+            theme::gray(),
         );
     }
     if dot {
-        p.circle_filled(rect.right_center() - vec2(13.0, 0.0), 3.0, theme::PRIMARY);
+        p.circle_filled(rect.right_center() - vec2(13.0, 0.0), 3.0, theme::primary());
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -516,17 +529,23 @@ fn nav(ui: &mut Ui, icon: Icon, text: &str, key: &str, on: bool, dot: bool) -> e
 pub(crate) fn no_spectrum(app: &mut BondSmith, ui: &mut Ui) {
     let all = ui.available_rect_before_wrap();
     let rect = Rect::from_center_size(all.center(), vec2(560.0_f32.min(all.width() - 20.0), 188.0));
-    ui.painter().rect(rect, 12.0, Color32::WHITE, Stroke::new(1.0, theme::STRONG_LINE), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        12.0,
+        theme::raised(),
+        Stroke::new(1.0, theme::strong_line()),
+        StrokeKind::Inside,
+    );
     let mut inside = room_in(ui, rect.shrink(17.0));
     let ui = &mut inside;
     ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
     let wide = ui.available_width();
-    ui.label(Face::Bold.text("Import 1D or 2D NMR Spectra", 12.0, theme::TEXT));
+    ui.label(Face::Bold.text("Import 1D or 2D NMR Spectra", 12.0, theme::text()));
     let text = "Auto-detects 1D & 2D experiments from any Bruker folder, multi-experiment sample folder, ZIP archive, JCAMP-DX (`.jdx`/`.dx`), Varian (`.fid`), JEOL (`.jdf`), or CSV/TSV file. LC-MS runs come from `.mzML`.";
-    ui.label(prose(text, 12.0, theme::INK2, wide, 17.4));
+    ui.label(prose(text, 12.0, theme::ink2(), wide, 17.4));
     let f = egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::LINE))
+        .fill(theme::panel())
+        .stroke(Stroke::new(1.0, theme::line()))
         .corner_radius(7)
         .inner_margin(8.0);
     f.show(ui, |ui| {
@@ -534,18 +553,18 @@ pub(crate) fn no_spectrum(app: &mut BondSmith, ui: &mut Ui) {
         ui.label(Face::Regular.text(
             "Tip: Drop folders or files anywhere on this window.",
             11.0,
-            theme::INK2,
+            theme::ink2(),
         ));
     });
     ui.horizontal(|ui| {
         let ctx = ui.ctx().clone();
-        if button(ui, "Open NMR Folder...", Look::MAIN).clicked() {
+        if button(ui, "Open NMR Folder...", Look::main()).clicked() {
             app.run_command(Do::OpenFolder, &ctx);
         }
-        if button(ui, "Open NMR ZIP / File...", Look::PLAIN).clicked() {
+        if button(ui, "Open NMR ZIP / File...", Look::plain()).clicked() {
             app.run_command(Do::Open, &ctx);
         }
-        if button_with(ui, "Load Sample Study", Look::PLAIN, Extra::default()).clicked() {
+        if button_with(ui, "Load Sample Study", Look::plain(), Extra::default()).clicked() {
             app.open_example("phenylacetaldehyde_nmr");
         }
     });
