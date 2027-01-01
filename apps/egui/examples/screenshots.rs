@@ -24,6 +24,7 @@ fn main() {
         .wgpu()
         .build_eframe(|cc| BondSmith::new(&cc.egui_ctx));
     let shoot = |h: &mut Harness<BondSmith>, name: &str| {
+        h.state_mut().finish();
         h.run_steps(4);
         if let Some(e) = h.state().error.as_ref() {
             println!("{name}: {e}");
@@ -31,19 +32,42 @@ fn main() {
         h.render().expect("drawn").save(folder.join(format!("{name}.png"))).expect("saved");
     };
     shoot(&mut h, "0-start");
+    if let Ok(name) = std::env::var("STRUCTURE") {
+        h.state_mut().sketch.typed = name;
+        h.state_mut().draw_typed();
+        h.state_mut().draw();
+        shoot(&mut h, "0-structure");
+    }
     h.state_mut().open_paths(&files);
+    h.state_mut().finish();
     let list = h.state().spectra.clone();
     for (i, s) in list.iter().enumerate() {
         h.state_mut().select(&s.id);
         let name = format!("{}-{}-{}", i + 1, s.dimension, s.experiment.as_deref().unwrap_or(&s.nucleus));
         shoot(&mut h, &name);
+        if s.dimension == "lcms" {
+            // The ion that is highest, and how well the structure fits.
+            let run = h.state().run().expect("read");
+            let top = run.summary.apex_spectrum.base_peak_mz.unwrap_or(100.0);
+            h.state_mut().extract(top, &format!("m/z {top:.4}"));
+            if h.state().has_structure() {
+                let mz = h.state().engine.properties.esi_m_plus_h;
+                h.state_mut().extract(mz, &format!("M+H  {mz:.4}"));
+                h.state_mut().finish();
+                let apex = h.state().run().and_then(|r| r.ions.last()?.trace.apex_rt_min).unwrap_or(0.0);
+                h.state_mut().look_at(apex, apex);
+                h.state_mut().check_formula();
+            }
+            shoot(&mut h, &format!("{name}-ions"));
+            continue;
+        }
         if s.dimension == "2d" {
             h.state_mut().tab = Tab::Peaks;
             shoot(&mut h, &format!("{name}-peaks"));
             h.state_mut().tab = Tab::Process;
             continue;
         }
-        h.state_mut().act(|e| e.analyze_multiplets(None));
+        h.state_mut().analyze_all(None);
         for tool in [Tool::Phase, Tool::Integrals, Tool::Multiplets] {
             h.state_mut().take(tool);
             shoot(&mut h, &format!("{name}-{}", tool.name()));
@@ -57,6 +81,17 @@ fn main() {
                 app.view1.fit_height(&s.processed);
             }
             shoot(&mut h, &format!("{name}-one"));
+        }
+        if h.state().has_structure() {
+            let app = h.state_mut();
+            app.whole();
+            app.tab = Tab::Assign;
+            let found = app.engine.auto_assign_nmr();
+            for s in &found {
+                app.assign(&s.atom_ids, &s.multiplet_id);
+            }
+            app.sketch.suggestions = found;
+            shoot(&mut h, &format!("{name}-Assign"));
         }
         for tab in [Tab::Report, Tab::Analyze] {
             h.state_mut().tab = tab;

@@ -29,6 +29,15 @@ pub const SERIES: [Color32; 7] = [
 pub fn install(ctx: &egui::Context) {
     use egui::TextStyle::{Body, Button, Heading, Small};
     ctx.set_theme(egui::Theme::Light);
+    let mut fonts = egui::FontDefinitions::default();
+    let arimo = include_bytes!("../../../assets/fonts/arimo/Arimo-Regular.ttf");
+    let name = crate::structure::LABELS;
+    fonts.font_data.insert(name.into(), egui::FontData::from_static(arimo).into());
+    // Signs that it does not have come from the font of the window.
+    let mut family = vec![name.to_owned()];
+    family.extend(fonts.families[&egui::FontFamily::Proportional].iter().cloned());
+    fonts.families.insert(egui::FontFamily::Name(name.into()), family);
+    ctx.set_fonts(fonts);
     let mut v = egui::Visuals::light();
     v.panel_fill = Color32::from_rgb(0xfa, 0xfb, 0xfc);
     v.window_fill = Color32::WHITE;

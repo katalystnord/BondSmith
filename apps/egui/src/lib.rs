@@ -5,7 +5,10 @@
 
 pub mod app;
 pub mod panels;
+pub mod lcms;
 pub mod scale;
+pub mod structure;
 pub mod theme;
 pub mod view1d;
 pub mod view2d;
+pub mod work;

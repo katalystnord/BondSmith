@@ -579,12 +579,16 @@ dependencies = [
 name = "bondsmith-egui"
 version = "1.3.3"
 dependencies = [
+ "base64 0.22.1",
  "bondsmith-engine",
+ "chem-layout",
+ "chem-model",
  "eframe",
  "egui",
  "egui_kittest",
  "nmr-dsp",
  "rfd",
+ "spectra-io",
  "winit",
 ]
 

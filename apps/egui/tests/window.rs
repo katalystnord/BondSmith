@@ -26,6 +26,7 @@ fn window() -> Window {
 fn opened() -> Window {
     let mut h = window();
     h.state_mut().open_path(&sample("bmse000427_1H"));
+    h.state_mut().finish();
     h.run_steps(3);
     assert_eq!(h.state().error, None);
     h
@@ -152,6 +153,7 @@ fn first_window_tells_what_to_do() {
 fn a_file_that_is_not_a_spectrum_says_so() {
     let mut h = window();
     h.state_mut().open_path(Path::new(env!("CARGO_MANIFEST_DIR")));
+    h.state_mut().finish();
     h.run_steps(3);
     assert!(h.state().error.is_some());
     push(&mut h, "Close");
@@ -305,12 +307,15 @@ fn baseline_points_by_clicks() {
 fn spectra_in_a_folder_can_be_chosen() {
     let mut h = window();
     h.state_mut().open_path(&sample(""));
+    h.state_mut().finish();
     h.run_steps(3);
     assert!(h.query_by_label("7 spectra found").is_some());
     push(&mut h, "None");
     assert!(h.get_by_label("Open 0").accesskit_node().is_disabled());
     push(&mut h, "All");
     push(&mut h, "Open 7");
+    h.state_mut().finish();
+    h.run_steps(2);
     assert_eq!(h.state().spectra.len(), 7);
     assert_eq!(h.state().error, None);
     // Each is as it was left.
@@ -319,9 +324,11 @@ fn spectra_in_a_folder_can_be_chosen() {
     let (left, first) = (h.state().view1, h.state().current.clone().unwrap());
     let other = h.state().spectra.iter().find(|s| s.id != first).unwrap().id.clone();
     h.state_mut().select(&other);
+    h.state_mut().finish();
     h.run_steps(2);
     assert_ne!(h.state().view1, left);
     h.state_mut().select(&first);
+    h.state_mut().finish();
     h.run_steps(2);
     assert_eq!(h.state().view1, left);
 }
@@ -332,6 +339,7 @@ fn a_2d_spectrum_keeps_its_phase_and_peaks_in_a_study() {
     write_2d(&folder.0.join("7"));
     let mut h = window();
     h.state_mut().open_path(&folder.0.join("7"));
+    h.state_mut().finish();
     h.run_steps(3);
     assert_eq!(h.state().error, None);
     assert!(h.state().two);
@@ -347,16 +355,19 @@ fn a_2d_spectrum_keeps_its_phase_and_peaks_in_a_study() {
         ..Default::default()
     };
     h.state_mut().reprocess2(&request);
+    h.state_mut().finish();
     h.run_steps(2);
     assert_eq!(h.state_mut().session2().unwrap().cross_peaks.len(), 1, "peaks stay");
 
     let file = folder.0.join("one.chemz");
     h.state_mut().save_to(&file);
+    h.state_mut().finish();
     assert_eq!(h.state().error, None);
     // The study has to hold all it needs.
     std::fs::remove_dir_all(folder.0.join("7")).unwrap();
     let mut h = window();
     h.state_mut().open_path(&file);
+    h.state_mut().finish();
     h.run_steps(3);
     assert_eq!(h.state().error, None);
     let s = h.state_mut().session2().expect("the 2D spectrum is there");
@@ -370,6 +381,7 @@ fn undo_in_2d() {
     write_2d(&folder.0.join("7"));
     let mut h = window();
     h.state_mut().open_path(&folder.0.join("7"));
+    h.state_mut().finish();
     h.run_steps(3);
     push(&mut h, "Peaks");
     let p = h.state().contours.frame.unwrap().at(7.0, 20.0);
@@ -394,4 +406,396 @@ fn figures_are_written_as_shown() {
     let svg = std::fs::read_to_string(folder.0.join("a.svg")).unwrap();
     assert!(svg.contains("<svg") && svg.contains("bmse000427_1H"));
     assert!(std::fs::read(folder.0.join("a.pdf")).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn the_window_answers_while_work_is_done() {
+    let folder = Folder::new("work");
+    write_2d(&folder.0.join("7"));
+    let mut h = window();
+    h.state_mut().open_path(&folder.0.join("7"));
+    h.state_mut().finish();
+    h.run_steps(3);
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let before = h.state_mut().session2().unwrap().recipe.f2_ph0_deg;
+    h.state_mut().work2("Thinking", move |_| {
+        wait.recv().map_err(|e| e.to_string())
+    });
+    assert!(h.state().working().is_some());
+    h.run_steps(3);
+    assert!(h.query_by_label("Thinking...").is_some());
+    // The spectrum is still there and can be zoomed, and nothing can be changed.
+    let whole = h.state().view2;
+    let f = h.state().contours.frame.unwrap();
+    let (a, b) = (f.at(8.0, 30.0), f.at(6.0, 10.0));
+    drag(&mut h, a, b);
+    assert_ne!(h.state().view2, whole);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    assert!(h.get_by_label("Phase automatically").accesskit_node().is_disabled());
+    // What is asked for meanwhile is not done behind your back.
+    let request = bondsmith_engine::v05_dto::Process2DSpectrumRequestDto {
+        f2_ph0_deg: Some(before + 20.0),
+        ..Default::default()
+    };
+    h.state_mut().reprocess2(&request);
+    release.send(()).unwrap();
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    assert!(h.query_by_label("Thinking...").is_none());
+    assert!((h.state_mut().session2().unwrap().recipe.f2_ph0_deg - before).abs() < 1e-9);
+}
+
+#[test]
+fn an_error_in_the_program_does_not_lose_the_study() {
+    let mut h = opened();
+    h.state_mut().work("Failing", |_| panic!("on purpose"));
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert!(h.state().error.as_ref().unwrap().contains("Failing failed"));
+    assert!(h.state().engine.bruker.is_some());
+}
+
+#[test]
+fn a_2d_spectrum_is_phased_by_its_peaks() {
+    let folder = Folder::new("phase2");
+    write_2d(&folder.0.join("7"));
+    let mut h = window();
+    h.state_mut().open_path(&folder.0.join("7"));
+    h.state_mut().finish();
+    let good = h.state_mut().session2().unwrap().recipe.clone();
+    let request = bondsmith_engine::v05_dto::Process2DSpectrumRequestDto {
+        f2_ph0_deg: Some(good.f2_ph0_deg + 50.0),
+        f1_ph0_deg: Some(good.f1_ph0_deg - 40.0),
+        ..Default::default()
+    };
+    h.state_mut().reprocess2(&request);
+    h.state_mut().finish();
+    h.run_steps(2);
+    push(&mut h, "Phase automatically");
+    h.state_mut().finish();
+    let now = h.state_mut().session2().unwrap().recipe.clone();
+    assert!(nmr_dsp::angle_diff_deg(now.f2_ph0_deg, good.f2_ph0_deg).abs() < 4.0, "{now:?}");
+    assert!((now.f1_ph0_deg - good.f1_ph0_deg).abs() < 4.0, "{now:?}");
+    // Both axes were one step.
+    push(&mut h, "Undo");
+    let back = h.state_mut().session2().unwrap().recipe.clone();
+    assert!((back.f1_ph0_deg - good.f1_ph0_deg + 40.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_first_integral_is_one_however_it_was_made() {
+    let mut h = opened();
+    push(&mut h, "Multiplets");
+    push(&mut h, "Analyze whole spectrum");
+    let first = h.state().multiplets[0].clone();
+    assert!(h.state().multiplets.iter().all(|m| m.ppm_center <= first.ppm_center));
+    assert!((first.n_h.unwrap() - 1.0).abs() < 1e-9);
+    push(&mut h, "Undo");
+    assert!(h.state().multiplets.is_empty());
+    // With the number of protons known, they add up to it.
+    h.state_mut().analyze_all(Some(20.0));
+    let all: f64 = h.state().multiplets.iter().filter_map(|m| m.n_h).sum();
+    assert!((all - 20.0).abs() < 1e-6, "{all}");
+}
+
+/// Where this atom is on screen in the drawing.
+fn atom(h: &Window, i: usize) -> Pos2 {
+    let g = &h.state().engine.scene;
+    h.state().sketch.frame.unwrap().at(bondsmith_egui::structure::place(g, g.atoms[i].id).unwrap())
+}
+
+fn formula(h: &Window) -> String {
+    h.state().engine.properties.formula.clone()
+}
+
+#[test]
+fn a_structure_is_drawn_with_the_mouse() {
+    let mut h = window();
+    push(&mut h, "Draw a Structure");
+    push(&mut h, "Benzene");
+    let middle = h.state().sketch.frame.unwrap().rect.center();
+    click(&mut h, middle);
+    assert_eq!(formula(&h), "C6H6", "{:?}", h.state().error);
+    push(&mut h, "Bond");
+    let p = atom(&h, 0);
+    click(&mut h, p);
+    assert_eq!(formula(&h), "C7H8");
+    push(&mut h, "O");
+    let p = atom(&h, 6);
+    click(&mut h, p);
+    assert_eq!(formula(&h), "C6H6O");
+    // Dragging from one atom to another joins them, and a click goes on to the next order.
+    push(&mut h, "Undo");
+    assert_eq!(formula(&h), "C7H8");
+    push(&mut h, "Double");
+    let p = atom(&h, 6);
+    drag(&mut h, p, p + vec2(40.0, 0.0));
+    assert_eq!(formula(&h), "C8H8");
+    let p = atom(&h, 7);
+    click_with(&mut h, p, PointerButton::Secondary);
+    assert_eq!(h.state().engine.scene.atoms.len(), 7);
+    // A key over an atom.
+    let p = atom(&h, 6);
+    point(&mut h, p);
+    h.key_press(Key::N);
+    h.run_steps(2);
+    assert!(formula(&h).contains('N'), "{}", formula(&h));
+}
+
+#[test]
+fn moving_an_atom_keeps_it_under_the_pointer() {
+    let mut h = window();
+    push(&mut h, "Draw a Structure");
+    push(&mut h, "Cyclohexane");
+    let middle = h.state().sketch.frame.unwrap().rect.center();
+    click(&mut h, middle);
+    push(&mut h, "Move");
+    let p = atom(&h, 0);
+    drag(&mut h, p, p + vec2(30.0, -20.0));
+    assert!((atom(&h, 0) - p - vec2(30.0, -20.0)).length() < 1.0);
+    // The paper.
+    let (p, other) = (middle + vec2(200.0, 200.0), atom(&h, 3));
+    drag(&mut h, p, p + vec2(-50.0, 10.0));
+    assert!((atom(&h, 3) - other - vec2(-50.0, 10.0)).length() < 12.0);
+}
+
+#[test]
+fn a_name_or_smiles_is_drawn() {
+    let mut h = window();
+    h.state_mut().draw();
+    h.run_steps(2);
+    for (text, formula) in [("CCO", "C2H6O"), ("ibuprofen", "C13H18O2"), ("c1ccccc1C(=O)O", "C7H6O2")] {
+        h.state_mut().sketch.typed = text.into();
+        h.state_mut().draw_typed();
+        h.run_steps(2);
+        assert_eq!(h.state().engine.properties.formula, formula);
+    }
+    h.state_mut().sketch.typed = "not a compound".into();
+    h.state_mut().draw_typed();
+    h.run_steps(2);
+    assert!(h.state().error.is_some());
+    assert_eq!(formula(&h), "C7H6O2", "what was drawn is still there");
+}
+
+#[test]
+fn signals_are_assigned_by_clicking_atoms_and_saved() {
+    let folder = Folder::new("assign");
+    let mut h = opened();
+    h.state_mut().sketch.typed = "CCO".into();
+    h.state_mut().draw_typed();
+    push(&mut h, "Multiplets");
+    let (a, b) = (at(&h, 5.35, 0.6), at(&h, 5.15, 0.6));
+    drag(&mut h, a, b);
+    let m = h.state().multiplets[0].id.clone();
+    assert_eq!(h.state().selected.as_ref(), Some(&m));
+    let on_picture = |h: &Window, i: usize| {
+        let g = &h.state().engine.scene;
+        h.state().sketch.picture.unwrap().at(bondsmith_egui::structure::place(g, g.atoms[i].id).unwrap())
+    };
+    let p = on_picture(&h, 1);
+    click(&mut h, p);
+    assert_eq!(h.state().assigned(&m), "H2", "{}", h.state().message);
+    let p = on_picture(&h, 0);
+    click(&mut h, p);
+    assert_eq!(h.state().assigned(&m), "H1, H2");
+    click(&mut h, p);
+    assert_eq!(h.state().assigned(&m), "H2");
+    push(&mut h, "Undo");
+    assert_eq!(h.state().assigned(&m), "H1, H2");
+
+    let file = folder.0.join("one.chemz");
+    h.state_mut().save_to(&file);
+    h.state_mut().finish();
+    let mut h = window();
+    h.state_mut().open_path(&file);
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    assert_eq!(formula(&h), "C2H6O");
+    let m = h.state().multiplets[0].id.clone();
+    assert_eq!(h.state().assigned(&m), "H1, H2");
+}
+
+#[test]
+fn a_structure_alone_is_saved_and_exported() {
+    let folder = Folder::new("structure");
+    let mut h = window();
+    h.state_mut().sketch.typed = "aspirin".into();
+    h.state_mut().draw_typed();
+    for name in ["a.mol", "a.svg", "a.cdxml"] {
+        h.state_mut().export_structure(&folder.0.join(name));
+        assert_eq!(h.state().error, None, "{name}");
+    }
+    let file = folder.0.join("one.chemz");
+    h.state_mut().save_to(&file);
+    h.state_mut().finish();
+    for from in [file, folder.0.join("a.mol")] {
+        let mut h = window();
+        h.state_mut().open_path(&from);
+        h.state_mut().finish();
+        h.run_steps(3);
+        assert_eq!(h.state().error, None);
+        assert!(h.state().drawing);
+        assert_eq!(formula(&h), "C9H8O4");
+    }
+}
+
+/// An LC-MS run with aspirin at 3 minutes and something else, much more of it, at 5.
+fn write_mzml(path: &Path) {
+    use base64::Engine;
+    use std::fmt::Write;
+    let array = |values: &[f64], kind: &str| {
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+        format!(
+            r#"<binaryDataArray encodedLength="{}"><cvParam cvRef="MS" accession="{kind}" name=""/>
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float"/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression"/><binary>{text}</binary></binaryDataArray>"#,
+            text.len()
+        )
+    };
+    let mut all = String::new();
+    let count = 81;
+    for i in 0..count {
+        let t = f64::from(i) * 0.1;
+        let bell = |at: f64| (-0.5 * ((t - at) / 0.2).powi(2)).exp();
+        let (a, b) = (1e5 * bell(3.0), 1e6 * bell(5.0));
+        let mz = [181.049_5, 182.052_9, 285.100_0];
+        let heights = [a + 1.0, 0.0995 * a + 0.1, b + 1.0];
+        write!(
+            all,
+            r#"<spectrum index="{i}" id="scan={}" defaultArrayLength="3">
+            <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+            <cvParam cvRef="MS" accession="MS:1000130" name="positive scan"/>
+            <cvParam cvRef="MS" accession="MS:1000127" name="centroid spectrum"/>
+            <scanList count="1"><scan><cvParam cvRef="MS" accession="MS:1000016" name="scan start time"
+            value="{t}" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/></scan></scanList>
+            <binaryDataArrayList count="2">{}{}</binaryDataArrayList></spectrum>"#,
+            i + 1,
+            array(&mz, "MS:1000514"),
+            array(&heights, "MS:1000515"),
+        )
+        .unwrap();
+    }
+    let text = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+        <run id="run"><spectrumList count="{count}">{all}</spectrumList></run></mzML>"#
+    );
+    std::fs::write(path, text).unwrap();
+}
+
+/// An LC-MS run, open in a window.
+fn opened_run(folder: &Folder) -> Window {
+    let file = folder.0.join("aspirin.mzML");
+    write_mzml(&file);
+    let mut h = window();
+    h.state_mut().open_path(&file);
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    h
+}
+
+#[test]
+fn a_run_shows_the_spectrum_at_the_time_that_is_clicked() {
+    let folder = Folder::new("lcms");
+    let mut h = opened_run(&folder);
+    let (above, below) = h.state().run().unwrap().panes.unwrap();
+    // It opens with the highest peak of the chromatogram.
+    assert!((h.state().run().unwrap().seen.time.0 - 5.0).abs() < 1e-9);
+    click(&mut h, pos2(above.x(3.02), above.rect.center().y));
+    let seen = h.state().run().unwrap().seen.clone();
+    assert!((seen.time.0 - 3.0).abs() < 1e-9, "{:?}", seen.time);
+    assert!(seen.heights[0] > seen.heights[2]);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(2);
+    assert!((h.state().run().unwrap().seen.time.0 - 3.1).abs() < 1e-9);
+    // Dragging zooms, and a double click shows all again.
+    let all = h.state().run().unwrap().mz;
+    let y = below.rect.center().y;
+    drag(&mut h, pos2(below.x(180.0), y), pos2(below.x(184.0), y));
+    let (lo, hi) = h.state().run().unwrap().mz;
+    assert!((lo - 180.0).abs() < 0.3 && (hi - 184.0).abs() < 0.3, "{lo} {hi}");
+    push(&mut h, "Whole");
+    assert_eq!(h.state().run().unwrap().mz, all);
+    // The mean over a peak.
+    push(&mut h, "Average");
+    drag(&mut h, pos2(above.x(2.55), y - 250.0), pos2(above.x(3.45), y - 250.0));
+    let seen = h.state().run().unwrap().seen.clone();
+    assert!((seen.time.0 - 2.55).abs() < 0.03 && (seen.time.1 - 3.45).abs() < 0.03, "{:?}", seen.time);
+    assert!((seen.mz[0] - 181.0495).abs() < 1e-6);
+}
+
+#[test]
+fn an_ion_is_extracted_and_a_formula_compared() {
+    let folder = Folder::new("ions");
+    let mut h = opened_run(&folder);
+    let (above, below) = h.state().run().unwrap().panes.unwrap();
+    click(&mut h, pos2(above.x(3.0), above.rect.center().y));
+    push(&mut h, "Extract ion");
+    click(&mut h, pos2(below.x(181.05), below.rect.center().y));
+    h.state_mut().finish();
+    h.run_steps(2);
+    let run = h.state().run().unwrap();
+    assert_eq!(run.ions.len(), 1);
+    assert!((run.ions[0].trace.apex_rt_min.unwrap() - 3.0).abs() < 1e-9);
+
+    for (formula, fits) in [("C9H8O4", true), ("C10H12O3", false)] {
+        h.state_mut().ms.formula = formula.into();
+        h.state_mut().check_formula();
+        h.state_mut().finish();
+        h.run_steps(2);
+        assert_eq!(h.state().error, None);
+        assert_eq!(h.state().run().unwrap().report.as_ref().unwrap().passed, fits, "{formula}");
+    }
+    // The structure fills in the formula and the ion.
+    h.state_mut().sketch.typed = "aspirin".into();
+    h.state_mut().draw_typed();
+    h.state_mut().ms.formula.clear();
+    h.state_mut().check_formula();
+    h.state_mut().finish();
+    assert!(h.state().run().unwrap().report.as_ref().unwrap().passed);
+}
+
+#[test]
+fn runs_with_the_same_name_stay_apart_and_come_back_with_the_study() {
+    let folder = Folder::new("runs");
+    let mut h = opened_run(&folder);
+    std::fs::create_dir(folder.0.join("b")).unwrap();
+    let other = folder.0.join("b/other.mzML");
+    write_mzml(&other);
+    h.state_mut().open_path(&other);
+    h.state_mut().open_path(&sample("bmse000001_1H"));
+    h.state_mut().finish();
+    h.run_steps(3);
+    assert_eq!(h.state().error, None);
+    assert_eq!(h.state().spectra.len(), 3);
+    assert_eq!(h.state().ms.runs.len(), 2);
+    let file = folder.0.join("one.chemz");
+    h.state_mut().save_to(&file);
+    h.state_mut().finish();
+    assert_eq!(h.state().error, None);
+    // The study has the data itself, also after it was saved once more without the files.
+    std::fs::remove_file(&other).unwrap();
+    std::fs::remove_file(folder.0.join("aspirin.mzML")).unwrap();
+    let mut h = window();
+    h.state_mut().open_path(&file);
+    h.state_mut().save_to(&file);
+    h.state_mut().finish();
+    assert_eq!(h.state().error, None);
+
+    let mut h = window();
+    h.state_mut().open_path(&file);
+    h.state_mut().finish();
+    let runs: Vec<String> =
+        h.state().spectra.iter().filter(|s| s.dimension == "lcms").map(|s| s.id.clone()).collect();
+    assert_eq!(runs.len(), 2);
+    for id in runs {
+        h.state_mut().select(&id);
+        h.state_mut().finish();
+        h.run_steps(3);
+        assert_eq!(h.state().error, None);
+        assert!(h.state().run().is_some(), "{id}");
+    }
 }

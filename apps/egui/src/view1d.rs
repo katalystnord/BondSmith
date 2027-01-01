@@ -886,7 +886,9 @@ fn label_rect(app: &BondSmith, f: &Frame, m: &MultipletDto) -> Rect {
     let Some(at) = seen.iter().position(|o| o.id == m.id) else { return Rect::NOTHING };
     let want: Vec<f32> = seen.iter().map(|m| f.x(m.ppm_center)).collect();
     let x = spread(&want, 62.0, f.rect)[at];
-    Rect::from_center_size(pos2(x, f.rect.top() + 19.0), vec2(58.0, 32.0))
+    // One more line when any of them has atoms, so that they stay level.
+    let high = if app.links.is_empty() { 32.0 } else { 46.0 };
+    Rect::from_center_size(pos2(x, f.rect.top() + 3.0 + high / 2.0), vec2(58.0, high))
 }
 
 fn multiplets(app: &BondSmith, p: &Painter, f: &Frame) {
@@ -901,7 +903,13 @@ fn multiplets(app: &BondSmith, p: &Painter, f: &Frame) {
         let first = format!("{} ({})", m.label.as_deref().unwrap_or("?"), m.multiplicity);
         p.text(r.center_top() + vec2(0.0, 3.0), Align2::CENTER_TOP, first, FontId::proportional(11.0), theme::MULTIPLET);
         let second = format!("{:.2}", m.ppm_center);
-        p.text(r.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM, second, FontId::proportional(11.0), theme::MULTIPLET);
+        p.text(r.center_top() + vec2(0.0, 16.0), Align2::CENTER_TOP, second, FontId::proportional(11.0), theme::MULTIPLET);
+        let atoms = app.assigned(&m.id);
+        if !atoms.is_empty() {
+            // As many as fit; the panel has them all.
+            let few = if atoms.len() > 9 { format!("{}...", &atoms[..7]) } else { atoms };
+            p.text(r.center_top() + vec2(0.0, 30.0), Align2::CENTER_TOP, few, FontId::proportional(11.0), theme::INTEGRAL);
+        }
         let (x, y) = (f.x(m.ppm_center), r.bottom());
         p.line_segment([pos2(r.center().x, y), pos2(x, y + 14.0)], Stroke::new(0.8, theme::MULTIPLET));
         for &ppm in m.lines_ppm.iter().filter(|_| app.tool == Tool::Multiplets || on) {

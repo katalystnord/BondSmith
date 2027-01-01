@@ -22,6 +22,7 @@ pub enum Tab {
     Peaks,
     Multiplets,
     Report,
+    Assign,
     Analyze,
 }
 
@@ -34,7 +35,7 @@ pub struct Forms {
     /// The multiplet whose fields these are, then label, kind and couplings.
     editing: Option<(String, String, String, String)>,
     marked: Vec<String>,
-    phase2: Option<[f64; 4]>,
+    pub(crate) phase2: Option<[f64; 4]>,
     qnmr: Qnmr,
     purity: Option<QnmrResult>,
 }
@@ -85,9 +86,19 @@ impl Default for Qnmr {
 
 impl BondSmith {
     pub(crate) fn list(&mut self, ui: &mut Ui) {
+        if !self.drawing && self.has_structure() {
+            egui::Panel::bottom("picture").default_size(210.0).size_range(120.0..=500.0).resizable(true)
+                .show(ui, |ui| self.picture(ui));
+        }
         ui.add_space(4.0);
+        let formula = &self.engine.properties.formula;
+        let text = if self.has_structure() { format!("Structure   {formula}") } else { "Structure".into() };
+        let r = ui.add(egui::Button::selectable(self.drawing, text).truncate());
+        if r.on_hover_text("Draw the compound").clicked() {
+            self.draw();
+        }
         let ones = self.spectra.iter().filter(|s| s.dimension == "1d").count();
-        if ones > 1 && !self.two {
+        if ones > 1 && !self.two && !self.lcms && !self.drawing {
             ui.label(small("Tick spectra to show them together."));
             ui.horizontal(|ui| {
                 ui.radio_value(&mut self.together, Together::Overlay, "Overlaid");
@@ -98,13 +109,13 @@ impl BondSmith {
         let (mut show, mut remove) = (None, None);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for s in &self.spectra {
-                let on = self.current.as_ref() == Some(&s.id);
+                let on = !self.drawing && self.current.as_ref() == Some(&s.id);
                 let kind = match (&s.experiment, s.dimension.as_str()) {
                     (Some(e), "2d") => e.clone(),
                     _ => nucleus(&s.nucleus),
                 };
                 ui.horizontal(|ui| {
-                    if ones > 1 && !self.two && s.dimension == "1d" {
+                    if ones > 1 && !self.two && !self.lcms && !self.drawing && s.dimension == "1d" {
                         let mut ticked = on || self.shown.contains(&s.id);
                         if ui.add_enabled(!on, egui::Checkbox::without_text(&mut ticked)).changed() {
                             if ticked {
@@ -118,7 +129,7 @@ impl BondSmith {
                     let r = ui.add(egui::Button::selectable(on, text).truncate());
                     let more = [
                         s.folder_name.clone(),
-                        Some(format!("{:.1} MHz", s.spectrometer_mhz)),
+                        (s.spectrometer_mhz > 0.0).then(|| format!("{:.1} MHz", s.spectrometer_mhz)),
                         s.solvent.clone(),
                         s.pulprog.clone(),
                     ];
@@ -153,6 +164,7 @@ impl BondSmith {
                 (Tab::Peaks, "Peaks"),
                 (Tab::Multiplets, "Multiplets"),
                 (Tab::Report, "Report"),
+                (Tab::Assign, "Assign"),
                 (Tab::Analyze, "Analyze"),
             ]
         };
@@ -173,6 +185,7 @@ impl BondSmith {
             (Tab::Peaks, _) => self.peaks1(ui),
             (Tab::Multiplets, _) => self.multiplets1(ui),
             (Tab::Report, _) => self.report(ui),
+            (Tab::Assign, _) => self.assignments(ui),
             (Tab::Analyze, _) => self.analyze(ui),
         });
     }
@@ -414,14 +427,14 @@ impl BondSmith {
             ui.add(egui::TextEdit::singleline(&mut self.forms.protons).desired_width(40.0).hint_text("?"));
             if main_button(ui, "Analyze whole spectrum").clicked() {
                 let total = self.forms.protons.trim().parse::<f64>().ok().filter(|v| *v > 0.0);
-                self.act(|e| e.analyze_multiplets(total));
-                self.message = format!("{} multiplets", self.multiplets.len());
+                self.analyze_all(total);
             }
         });
         if self.multiplets.is_empty() {
             ui.label("None yet. Use the button, or drag across a signal with the Multiplets or Integrals tool.");
             return;
         }
+        self.integral_scale(ui);
         let known: Vec<String> = self.multiplets.iter().map(|m| m.id.clone()).collect();
         self.forms.marked.retain(|id| known.contains(id));
         let mut go = None;
@@ -469,6 +482,43 @@ impl BondSmith {
             }
         });
         self.one_multiplet(ui);
+    }
+
+    /// Which integral the others are relative to. The engine goes by the same one.
+    fn integral_scale(&mut self, ui: &mut Ui) {
+        let integrated: Vec<_> = self.multiplets.iter().filter(|m| m.n_h.is_some()).collect();
+        if integrated.is_empty() {
+            return;
+        }
+        let whole = |h: f64| h.round() >= 1.0 && (h / h.round() - 1.0).abs() < 1e-9;
+        let now = integrated.iter().find(|m| m.n_h.is_some_and(whole));
+        let name = |m: &bondsmith_engine::backend::MultipletDto| {
+            format!("{} at {:.2} ppm", m.label.as_deref().unwrap_or("?"), m.ppm_center)
+        };
+        let mut set = None;
+        ui.horizontal(|ui| {
+            ui.label("Relative to");
+            let text = now.map_or("all protons".into(), |m| name(m));
+            egui::ComboBox::from_id_salt("relative").selected_text(text).show_ui(ui, |ui| {
+                for m in &integrated {
+                    let on = now.is_some_and(|n| n.id == m.id);
+                    if ui.selectable_label(on, name(m)).clicked() && !on {
+                        set = Some((m.id.clone(), 1.0));
+                    }
+                }
+            });
+            if let Some(m) = now {
+                ui.label("as");
+                let mut v = m.n_h.unwrap_or(1.0);
+                let r = ui.add(DragValue::new(&mut v).speed(0.0).range(0.01..=1e4).max_decimals(2));
+                if r.changed() {
+                    set = Some((m.id.clone(), v));
+                }
+            }
+        });
+        if let Some((id, v)) = set {
+            self.act(|e| e.calibrate_integral(&id, v));
+        }
     }
 
     /// The fields of the multiplet that is picked out.
@@ -765,7 +815,8 @@ impl BondSmith {
                     ui.end_row();
                 }
             });
-            self.forms.phase2 = (v != now && !settled).then_some(v);
+            // Kept until the spectrum has it.
+            self.forms.phase2 = (v != now).then_some(v);
             if settled && v != now {
                 request.f2_ph0_deg = Some(v[0]).filter(|x| *x != now[0]);
                 request.f2_ph1_deg = Some(v[1]).filter(|x| *x != now[1]);
@@ -774,18 +825,8 @@ impl BondSmith {
                 go = true;
             }
         });
-        if !r.magnitude_mode && ui.button("Phase F2 automatically").clicked() {
-            let found = s.raw.as_ref().and_then(|raw| {
-                let mut inner = self.engine.v05.inner.lock().ok()?;
-                inner.pipeline_2d.estimate_f2_phase(raw, r).ok().flatten()
-            });
-            match found {
-                Some(deg) => self.reprocess2(&Process2DSpectrumRequestDto {
-                    f2_ph0_deg: Some(deg),
-                    ..Default::default()
-                }),
-                None => self.error = Some("There are no peaks to go by.".into()),
-            }
+        if !r.magnitude_mode && ui.button("Phase automatically").clicked() {
+            self.phase2();
             return;
         }
         heading(ui, "Window functions");
@@ -847,7 +888,6 @@ impl BondSmith {
         }
         if go {
             self.reprocess2(&request);
-            self.forms.phase2 = None;
         }
     }
 
@@ -863,7 +903,7 @@ impl BondSmith {
                     exclude_diagonal_ppm: None,
                     max_peaks: Some(500),
                 };
-                self.act2(|e| nmr_pick_2d_peaks_impl(&request, &e.v05));
+                self.work2("Picking peaks", move |e| nmr_pick_2d_peaks_impl(&request, &e.v05).map(|_| ()));
             }
             if ui.button("Remove all").clicked() {
                 self.act2(|e| nmr_clear_2d_peaks_impl(&e.v05));
