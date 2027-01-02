@@ -56,8 +56,9 @@ BondSmith itself.
 - **Amounts**: what to weigh or measure for the reaction that is drawn, and the yield.
 - **Enantiomers and peak purity**: the excess of one enantiomer from a UV chromatogram, with a run of
   the racemate to compare if there is one, and whether the UV spectrum stays the same over a peak.
-- **Covalent adducts**: what a reactive substance makes of a protein, DNA or glutathione, with the ions
-  to expect, and a search for it, or for a whole list, in an LC-MS run.
+- **Covalent adducts**: detecting exposure and oxidative damage by LC-MS. It gives the masses and
+  fragments to expect for an adduct with a protein, DNA or glutathione, and searches a run for it, or
+  for a whole list.
 - **Supporting Information** of all compounds as PDF and Word, after a check for what is missing.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
   peak, chromatograms of single ions, MS/MS scans, and a comparison of the isotopes of a formula

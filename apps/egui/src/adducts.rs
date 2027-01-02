@@ -1,4 +1,4 @@
-//! What a reactive substance makes of a protein, DNA or glutathione, and whether it is in an LC-MS run.
+//! Detecting exposure and oxidative damage by LC-MS: the masses of covalent adducts, and a search for them.
 
 use egui::{Context, DragValue, Ui, vec2};
 use spectra_io::mzml::Polarity;
@@ -204,7 +204,7 @@ impl BondSmith {
             id: "adducts",
             title: "Covalent Adducts",
             badge: "LC-MS",
-            about: "What a reactive substance makes of a protein, DNA or glutathione, and whether it is in a run.",
+            about: "Find traces of exposure and oxidative damage in an LC-MS run: the masses to expect, and a search for them.",
             wide: 1040.0,
         };
         let (mut look, mut screen, mut copy) = (None, false, false);
