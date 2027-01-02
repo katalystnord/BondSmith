@@ -5,7 +5,7 @@ use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Ui
 
 use crate::app::{BondSmith, Mode};
 use crate::icons::{self, Icon};
-use crate::shell::{Do, NOT_YET, not_yet};
+use crate::shell::{Do, not_yet};
 use crate::theme::{self, Extra, Face, Look, button, button_with};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -85,9 +85,9 @@ const CARDS: [Card; 6] = [
         colors: (0x0016_a34a, 0x00e0_efe3),
         title: "AI Chemistry Copilot",
         text: "Ask about structures and spectra with a Claude, ChatGPT or Gemini account, or offline with Ollama.",
-        go: None,
+        go: Some(Do::Copilot),
         key: "5",
-        chips: &[("Open AI Copilot", None)],
+        chips: &[("Open AI Copilot", Some(Do::Copilot))],
     },
 ];
 
@@ -203,9 +203,9 @@ impl BondSmith {
         if nav(ui, icons::SEARCH, "Open Lookup", "", false, false).clicked() {
             self.run_command(Do::Lookup, &ui.ctx().clone());
         }
-        ui.add_enabled_ui(false, |ui| {
-            nav(ui, icons::SPARK, "AI Copilot", "", false, false).on_disabled_hover_text(NOT_YET);
-        });
+        if nav(ui, icons::SPARK, "AI Copilot", "", false, false).clicked() {
+            self.run_command(Do::Copilot, &ui.ctx().clone());
+        }
         if nav(ui, icons::BOOK, "Guide Book", "", false, false).clicked() {
             self.run_command(Do::Guide, &ui.ctx().clone());
         }

@@ -593,6 +593,8 @@ dependencies = [
  "egui_kittest",
  "nmr-dsp",
  "rfd",
+ "serde",
+ "serde_json",
  "spectra-io",
  "winit",
 ]

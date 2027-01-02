@@ -91,6 +91,23 @@ impl Clip {
         }
         found.into_legacy_read_result()
     }
+
+    /// A picture that is on the clipboard, as PNG.
+    #[must_use]
+    pub fn picture(&self) -> Option<Vec<u8>> {
+        let found = match self {
+            Self::Own => None,
+            Self::Holding(all) => all.iter().find(|f| f.0 == "image/png").map(|f| f.1.clone()),
+            #[cfg(target_os = "linux")]
+            Self::System(c) => {
+                use clipboard_rs::Clipboard;
+                c.get_buffer("image/png").ok()
+            }
+            #[cfg(not(target_os = "linux"))]
+            Self::System => None,
+        };
+        found.filter(|f| !f.is_empty())
+    }
 }
 
 fn best(fetch: impl FnMut(&str) -> Option<Vec<u8>>) -> SmartPasteContent {

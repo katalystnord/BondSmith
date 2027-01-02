@@ -70,11 +70,13 @@ pub enum Do {
     Adducts,
     Lookup,
     Known,
+    Copilot,
+    CopilotBeside,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -111,6 +113,8 @@ impl Do {
         Self::Adducts,
         Self::Lookup,
         Self::Known,
+        Self::Copilot,
+        Self::CopilotBeside,
         Self::Guide,
     ];
 
@@ -153,6 +157,8 @@ impl Do {
             Self::Adducts => "Covalent Adducts...",
             Self::Lookup => "Find Conditions (Open Lookup)...",
             Self::Known => "Is It Known? (Open Lookup)...",
+            Self::Copilot => "AI Copilot",
+            Self::CopilotBeside => "AI Assistant Panel",
             Self::Guide => "Guide Book",
         }
     }
@@ -172,6 +178,8 @@ impl Do {
             Self::Draw => (Key::Num1, "1", false),
             Self::Spectra => (Key::Num2, "2", false),
             Self::Assign => (Key::Num3, "3", false),
+            Self::Copilot => (Key::Num5, "5", false),
+            Self::CopilotBeside => (Key::I, "I", true),
             Self::Commands => (Key::K, "K", false),
             Self::Tree => (Key::B, "B", true),
             Self::Inspector => (Key::Backslash, "\\", false),
@@ -303,6 +311,9 @@ impl BondSmith {
             Do::Adducts => self.open_adducts(),
             Do::Lookup => self.open_lookup(crate::lookup::About::Reaction),
             Do::Known => self.open_lookup(crate::lookup::About::Compound),
+            Do::Copilot => self.open_copilot(false),
+            Do::CopilotBeside if self.copilot.beside => self.copilot.beside = false,
+            Do::CopilotBeside => self.open_copilot(true),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }
@@ -397,12 +408,14 @@ impl BondSmith {
                     Some(Do::Draw),
                     Some(Do::Spectra),
                     Some(Do::Assign),
+                    Some(Do::Copilot),
                     None,
                     Some(Do::Whole),
                     Some(Do::Back),
                     None,
                     Some(Do::Tree),
                     Some(Do::Inspector),
+                    Some(Do::CopilotBeside),
                 ];
                 self.items(ui, &all);
             });
@@ -539,17 +552,21 @@ impl BondSmith {
         theme::behind(ui, (2.0, 26.0), 8, theme::trough(), theme::line(), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             // From right to left, as all of this side.
-            for (mode, what) in
-                [(Mode::Assign, Do::Assign), (Mode::Spectra, Do::Spectra), (Mode::Draw, Do::Draw)]
-            {
+            for (mode, what) in [
+                (Mode::Ai, Do::Copilot),
+                (Mode::Assign, Do::Assign),
+                (Mode::Spectra, Do::Spectra),
+                (Mode::Draw, Do::Draw),
+            ] {
                 let on = self.mode == mode;
                 let (fill, ink) =
                     if on { (theme::raised(), theme::text()) } else { (Color32::TRANSPARENT, theme::ink2()) };
                 let look =
                     Look { size: 12.0, ink, fill, line: Color32::TRANSPARENT, high: 20.0, ..Look::chrome() };
                 let key = what.keys();
-                if button_with(ui, what.name(), look, Extra { key: &key, on, ..Extra::default() }).clicked() {
-                    self.go(mode);
+                let name = if mode == Mode::Ai { "AI" } else { what.name() };
+                if button_with(ui, name, look, Extra { key: &key, on, ..Extra::default() }).clicked() {
+                    self.run_command(what, &ui.ctx().clone());
                 }
             }
         });
@@ -593,6 +610,7 @@ impl BondSmith {
                     let hint = match self.mode {
                         Mode::Home => "Ready",
                         Mode::Draw => self.sketch.pen.hint(),
+                        Mode::Ai => "Ask about the structure and spectra on screen. Check what it says before you rely on it.",
                         _ if self.current.is_none() => "Open a spectrum, or drop one on the window",
                         Mode::Assign => "Pick a multiplet, then click the atoms that make it. Click an atom again to take it off.",
                         Mode::Spectra if self.lcms => self.ms.grip.hint(),

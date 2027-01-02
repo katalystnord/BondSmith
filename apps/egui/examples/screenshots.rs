@@ -2,6 +2,9 @@
 //!
 //!     cargo run -p bondsmith-egui --example screenshots -- OUTFOLDER [FILE...]
 
+#[path = "../tests/stand_in/mod.rs"]
+mod stand_in;
+
 use std::path::{Path, PathBuf};
 
 use bondsmith_egui::app::{BondSmith, Mode, Together, Tool};
@@ -243,7 +246,48 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
         shoot(h, "n-batch");
         h.state_mut().batch = None;
     }
+    copilot(h, shoot);
     h.state_mut().go(Mode::Home);
     h.state_mut().gallery = true;
     shoot(h, "i-examples");
+}
+
+/// The copilot, with a stand-in that answers in place of a model.
+fn copilot(h: &mut Harness<BondSmith>, shoot: impl Fn(&mut Harness<BondSmith>, &str)) {
+    use bondsmith_egui::copilot::Page;
+    let call = serde_json::json!({ "thinking": "A ring with a nitrogen.", "content": "", "tool_calls": [
+        { "function": { "name": "add_molecule_to_canvas", "arguments": { "smiles": "c1ccncc1" } } }
+    ] });
+    let text = "## Pyridine is in the drawing\nIts nitrogen **[a_1]** takes up a proton; C5H5N has a *lone pair* in the plane.\n\n\
+        - 1H NMR: H-2 near [\u{3b4} 8.60] in CDCl3\n- Use `K2CO3` as the base\n\n\
+        | Signal | Shift | H |\n|---|---|---|\n| H-2, H-6 | 8.60 | 2 |\n| H-4 | 7.64 | 1 |\n";
+    let server =
+        stand_in::StandIn::new(vec![vec![call], vec![serde_json::json!({ "content": text })]], false);
+    let c = &mut h.state_mut().copilot;
+    c.settings.active_provider = bondsmith_ai::ProviderKind::OllamaLocal;
+    c.settings.ollama_base_url = server.url.clone();
+    c.folder = Some(std::env::temp_dir());
+    h.state_mut().open_example("phenylacetaldehyde_nmr");
+    h.state_mut().finish();
+    h.state_mut().open_copilot(false);
+    shoot(h, "t-copilot-empty");
+    h.state_mut().send("Add pyridine, and tell me what its NMR looks like", false);
+    for _ in 0..500 {
+        h.run_steps(1);
+        if h.state().copilot.busy().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shoot(h, "u-copilot");
+    h.state_mut().go(Mode::Draw);
+    h.state_mut().open_copilot(true);
+    shoot(h, "v-copilot-beside");
+    h.state_mut().copilot.switching = Some(bondsmith_ai::ProviderKind::ClaudeCli);
+    shoot(h, "v-copilot-models");
+    let c = &mut h.state_mut().copilot;
+    (c.switching, c.page) = (None, Page::Providers);
+    c.fill(bondsmith_ai::ProviderKind::OpenAiCompatibleApi);
+    shoot(h, "w-copilot-providers");
+    h.state_mut().copilot.beside = false;
 }

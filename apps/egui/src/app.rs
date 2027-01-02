@@ -37,6 +37,8 @@ pub enum Mode {
     Draw,
     Spectra,
     Assign,
+    /// The copilot as a workspace of its own.
+    Ai,
 }
 
 /// What is about to be closed with changes that are not saved.
@@ -159,6 +161,7 @@ pub(crate) enum Picked {
     Solid(PathBuf),
     Batch(PathBuf),
     Racemate(PathBuf),
+    Pictures(Vec<PathBuf>),
 }
 
 /// Experiments found in what was opened, to choose from.
@@ -207,6 +210,7 @@ struct Parked {
 
 pub struct BondSmith {
     pub engine: EngineCore,
+    pub copilot: crate::copilot::Copilot,
     pub tool: Tool,
     pub forms: Forms,
     pub spectra: Vec<CompoundSpectrumSummaryDto>,
@@ -350,6 +354,7 @@ impl BondSmith {
             renaming: None,
             palette: None,
             inserting: None,
+            copilot: crate::copilot::Copilot::default(),
             command: String::new(),
             to_command: false,
             scroll_to: None,
@@ -1272,11 +1277,21 @@ impl BondSmith {
                 Picked::Batch(path) => self.read_batch(&path),
                 Picked::Solid(path) => self.save_xyz(&path),
                 Picked::Report(make, path) => self.make_report(make, &path),
+                Picked::Pictures(paths) => self.attach_files(&paths),
             }
         }
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        self.open_paths(&dropped);
+        // Pictures are for the copilot; the rest is opened.
+        let picture = |p: &PathBuf| {
+            let end = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+            matches!(end.as_str(), "png" | "jpg" | "jpeg" | "webp")
+        };
+        let asking = self.copilot.beside || self.mode == Mode::Ai;
+        let (pictures, others): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| asking && picture(p));
+        self.attach_files(&pictures);
+        self.open_paths(&others);
+        self.hear_copilot();
         let free = self.working().is_none();
         if self.close_after && free {
             self.close_after = false;
@@ -1316,11 +1331,15 @@ impl BondSmith {
             nav.frame(panel.inner_margin(pad(12, 16))).show(ui, |ui| {
                 ui.add_enabled_ui(free, |ui| self.home_nav(ui));
             });
-        } else if self.show_tree {
+        } else if self.show_tree && self.mode != Mode::Ai {
             let tree = egui::Panel::left("tree").default_size(224.0).size_range(190.0..=420.0);
             tree.frame(panel.inner_margin(pad(8, 9))).show(ui, |ui| {
                 ui.add_enabled_ui(free, |ui| self.tree(ui));
             });
+        }
+        if self.copilot.beside && !matches!(self.mode, Mode::Home | Mode::Ai) {
+            let side = egui::Panel::right("copilot").default_size(400.0).size_range(320.0..=640.0);
+            side.frame(panel.inner_margin(pad(12, 8))).show(ui, |ui| self.copilot(ui, free, true));
         }
         // Assigning takes all the width, as in the desktop program.
         if self.show_inspector && matches!(self.mode, Mode::Draw | Mode::Spectra) {
@@ -1343,6 +1362,7 @@ impl BondSmith {
             Mode::Draw => self.draw_space(ui, free),
             Mode::Spectra => self.spectra_space(ui, free),
             Mode::Assign => self.assign_space(ui, free),
+            Mode::Ai => self.copilot_space(ui, free),
         });
         self.error_note(&ctx);
         self.typing_windows(&ctx);
@@ -1384,6 +1404,9 @@ impl BondSmith {
             self.start_at_home = false;
             self.mode = Mode::Draw;
         }
+        if let Some(chats) = storage.and_then(|s| s.get_string(CHATS)) {
+            self.copilot.remember(&chats);
+        }
         self.dark = storage.and_then(|s| s.get_string(THEME)).and_then(|t| match t.as_str() {
             "dark" => Some(true),
             "light" => Some(false),
@@ -1405,6 +1428,8 @@ impl BondSmith {
 const START: &str = "show-home-on-startup";
 /// Name of the setting for the colors.
 const THEME: &str = "theme";
+/// Name of the setting for the chats with the copilot, by study.
+const CHATS: &str = "copilot-chats";
 
 /// Process the 2D spectrum again, and keep its peaks.
 fn process2(engine: &EngineCore, request: &Process2DSpectrumRequestDto) -> Result<(), String> {
@@ -1436,6 +1461,7 @@ impl eframe::App for BondSmith {
             None => "system",
         };
         storage.set_string(THEME, theme.into());
+        storage.set_string(CHATS, self.copilot.to_keep());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

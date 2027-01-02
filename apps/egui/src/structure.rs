@@ -1094,12 +1094,31 @@ impl BondSmith {
                 let frame = egui::Frame::new().fill(theme::raised()).stroke(Stroke::new(1.0, theme::line())).corner_radius(6);
                 frame.inner_margin(7.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if q.warnings.is_empty() {
-                        let text = "\u{2713} Structure Check \u{b7} No valence or stereo problems";
-                        ui.add(egui::Label::new(Face::Medium.text(text, 11.0, theme::ok())).truncate());
-                    }
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let good = q.warnings.is_empty();
+                            let name = if good { "Ask AI" } else { "Ask AI (All)" };
+                            let r = button(ui, name, Look::link());
+                            if r.on_hover_text("Have the copilot look over the structure").clicked() {
+                                let text = crate::copilot::review(&self.engine, None);
+                                self.ask_copilot(text);
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                let (text, ink) = if good {
+                                    ("\u{2713} Structure Check \u{b7} No valence or stereo problems", theme::ok())
+                                } else {
+                                    ("Structure Check", theme::text())
+                                };
+                                ui.add(egui::Label::new(Face::Medium.text(text, 11.0, ink)).truncate());
+                            });
+                        });
+                    });
                     for w in &q.warnings {
                         ui.label(Face::Semibold.text(&w.title, 11.0, theme::warning())).on_hover_text(&w.message);
+                        if ui.push_id(&w.id, |ui| button(ui, "Ask My AI", Look::link())).inner.clicked() {
+                            let text = crate::copilot::review(&self.engine, Some(w));
+                            self.ask_copilot(text);
+                        }
                     }
                 });
                 rule(ui);

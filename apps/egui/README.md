@@ -26,7 +26,7 @@ BondSmith itself.
 
 ## What it does
 
-- **Workspaces** as in the desktop program: Home, Draw, Spectra and Assign (Ctrl+1 to 3), with the
+- **Workspaces** as in the desktop program: Home, Draw, Spectra, Assign (Ctrl+1 to 3) and AI (Ctrl+5), with the
   compounds at the left and the inspector at the right. Several studies can be open, each with
   several compounds. All commands are in the menus, and can be found by typing (Ctrl+K).
 - **Opens** everything the engine reads: Bruker folders and zips of them, JCAMP-DX, Varian, JEOL,
@@ -63,6 +63,13 @@ BondSmith itself.
 - **LC-MS**: total ion, base peak and UV chromatograms, the spectrum at any time or the mean over a
   peak, chromatograms of single ions, MS/MS scans, and a comparison of the isotopes of a formula
   with what was measured.
+- **AI copilot**, as a workspace or beside the others (Ctrl+Shift+I): it answers questions about the
+  structure and spectra on screen with BondSmith's own tools, and can draw. What it draws is one step
+  to undo, and is held back if you changed the drawing in the meantime. Atoms and shifts that it cites
+  can be clicked. It works with the `claude`, `codex` or `gemini` program and your own subscription,
+  with an API key, or offline with Ollama, and shares its settings with the desktop program. Unless
+  the model runs on your computer, the structure, its properties and the spectrum on screen go to the
+  provider with each question. The tools may read and write in `~/OSI-Vault`, as in the desktop program.
 - **Several spectra** overlaid or stacked, SVG and PDF figures of what is on screen, undo.
 
 The line at the bottom says what the mouse does with the tool in hand. The field beside it takes
@@ -81,13 +88,15 @@ left out of integrals and suggestions there.
 
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
-- The AI copilot, which is shown in its place but cannot be used.
+- The MCP Hub of the copilot, for other programs that want to draw here. It is shown in its place but
+  cannot be used.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.
 
 ## Tests
 
-`tests/window.rs` drives the real window with the mouse, without a screen.
+`tests/window.rs` drives the real window with the mouse, without a screen. The copilot is tried against
+a stand-in for Ollama (`tests/stand_in`), so no model is asked anything.
 `examples/screenshots.rs` draws it with different things open, to look at after a change:
 
     cargo test -p bondsmith-egui

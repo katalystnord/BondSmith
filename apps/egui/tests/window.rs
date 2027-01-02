@@ -1,5 +1,7 @@
 //! The real window, driven with the mouse and keys but without a screen.
 
+mod stand_in;
+
 use std::path::{Path, PathBuf};
 
 use bondsmith_egui::app::{BondSmith, Leaving, Mode, Tool};
@@ -1664,4 +1666,320 @@ fn a_compound_is_looked_up_and_its_shifts_drawn() {
     assert!(name.contains("aspirin"), "{name}");
     // No arrow, no reaction.
     assert_eq!(drawn_reaction(&h.state().engine.scene), None);
+}
+
+/// A window whose copilot asks this stand-in, with a folder of its own for the tools.
+fn with_copilot(server: &stand_in::StandIn, folder: &Folder) -> Window {
+    let mut h = window();
+    let c = &mut h.state_mut().copilot;
+    c.settings.active_provider = bondsmith_ai::ProviderKind::OllamaLocal;
+    c.settings.ollama_base_url = server.url.clone();
+    c.folder = Some(folder.0.clone());
+    h.state_mut().sketch.typed = "CCO".into();
+    h.state_mut().insert_typed(true);
+    h.state_mut().open_copilot(false);
+    h.run_steps(3);
+    h
+}
+
+fn until_answered(h: &mut Window) {
+    for _ in 0..1000 {
+        h.run_steps(1);
+        if h.state().copilot.busy().is_none() {
+            h.run_steps(3);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("no answer: {:?}", h.state().copilot);
+}
+
+fn adds_benzene() -> serde_json::Value {
+    serde_json::json!({ "content": "", "tool_calls": [
+        { "function": { "name": "add_molecule_to_canvas", "arguments": { "smiles": "c1ccccc1" } } }
+    ] })
+}
+
+fn says(text: &str) -> serde_json::Value {
+    serde_json::json!({ "content": text })
+}
+
+#[test]
+fn the_copilot_draws_and_it_is_one_step_to_undo() {
+    use bondsmith_egui::copilot::Who;
+    let folder = Folder::new("copilot-draws");
+    let thinks = serde_json::json!({ "thinking": "A ring of six.", "content": "" });
+    let answers =
+        vec![vec![thinks, adds_benzene()], vec![says("Benzene is beside it: see "), says("[a_1].")]];
+    let server = stand_in::StandIn::new(answers, false);
+    let mut h = with_copilot(&server, &folder);
+    let (file, before) = (h.state().file_id(), h.state().engine.scene.clone());
+    h.event(Event::Text("Add benzene".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().copilot.draft, "Add benzene");
+    h.key_press(Key::Enter);
+    until_answered(&mut h);
+
+    let asked = server.asked();
+    let all = asked["messages"].to_string();
+    assert!(all.contains("Add benzene") && all.contains("Live Canvas Atom Topology"), "{all}");
+    assert!(!all.contains(folder.0.to_str().unwrap()), "where things are is not sent: {all}");
+    let chat = h.state().copilot.chat(file);
+    assert_eq!((chat.len(), chat[1].who), (2, Who::Assistant), "{chat:?}");
+    assert_eq!(chat[1].thought, "A ring of six.");
+    assert!(chat[1].tools.iter().all(|t| t.ok == Some(true)) && chat[1].tools.len() == 1, "{chat:?}");
+    assert_eq!(h.state().engine.scene.atoms.len(), before.atoms.len() + 6);
+
+    push(&mut h, "Undo AI Edit");
+    assert_eq!(h.state().engine.scene, before);
+    assert!(!shows(&h, "Undo AI Edit"), "only the last step can be taken back");
+
+    // What is cited can be clicked.
+    push(&mut h, "a_1");
+    assert_eq!(h.state().mode, Mode::Draw);
+    assert_eq!(h.state().sketch.selection.what.atoms.len(), 1);
+}
+
+#[test]
+fn the_copilot_does_not_draw_over_what_changed_meanwhile() {
+    let folder = Folder::new("copilot-held");
+    let server = stand_in::StandIn::new(vec![vec![adds_benzene()], vec![says("Done.")]], true);
+    let mut h = with_copilot(&server, &folder);
+    h.state_mut().send("Add benzene", false);
+    server.asked();
+    h.state_mut().sketch.typed = "CCCCCCC".into();
+    h.state_mut().insert_typed(true);
+    let mine = h.state().engine.scene.clone();
+    server.go();
+    server.go();
+    until_answered(&mut h);
+    assert_eq!(h.state().engine.scene, mine);
+    let note = h.state().copilot.chat(h.state().file_id())[1].note.clone();
+    assert!(note.contains("You changed the drawing"), "{note}");
+    push(&mut h, "Put It In Anyway");
+    assert_eq!(h.state().engine.scene.atoms.len(), 3 + 6);
+    undo(&mut h);
+    assert_eq!(h.state().engine.scene, mine);
+}
+
+#[test]
+fn an_answer_can_be_stopped_and_the_next_question_works() {
+    let folder = Folder::new("copilot-stop");
+    let server = stand_in::StandIn::new(vec![vec![adds_benzene()], vec![says("Second.")]], true);
+    let mut h = with_copilot(&server, &folder);
+    let before = h.state().engine.scene.clone();
+    h.state_mut().send("First", false);
+    server.asked();
+    h.run_steps(2);
+    push(&mut h, "Stop");
+    assert!(h.state().copilot.busy().is_none());
+    server.go();
+    h.state_mut().send("Next", false);
+    server.asked();
+    server.go();
+    until_answered(&mut h);
+    let chat = h.state().copilot.chat(h.state().file_id());
+    let texts: Vec<_> = chat.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts, ["First", "(stopped)", "Next", "Second."]);
+    assert_eq!(h.state().engine.scene, before, "an answer that was stopped draws nothing");
+}
+
+#[test]
+fn a_provider_that_cannot_be_reached_says_so() {
+    let folder = Folder::new("copilot-away");
+    let server = stand_in::StandIn::new(Vec::new(), false);
+    let mut h = with_copilot(&server, &folder);
+    h.state_mut().copilot.settings.ollama_base_url = "http://127.0.0.1:9".into();
+    h.state_mut().send("Hello", false);
+    until_answered(&mut h);
+    let chat = h.state().copilot.chat(h.state().file_id());
+    assert_eq!(chat[1].who, bondsmith_egui::copilot::Who::Error, "{chat:?}");
+    assert!(!chat[1].text.is_empty());
+}
+
+#[test]
+fn the_copilot_beside_the_drawing_gets_what_structure_check_found() {
+    let folder = Folder::new("copilot-check");
+    let server = stand_in::StandIn::new(vec![vec![says("Looks **fine**.")]], false);
+    let mut h = with_copilot(&server, &folder);
+    h.state_mut().go(Mode::Draw);
+    h.run_steps(3);
+    push(&mut h, "Ask AI");
+    until_answered(&mut h);
+    assert!(h.state().copilot.beside && h.state().mode == Mode::Draw);
+    let all = server.asked()["messages"].to_string();
+    assert!(all.contains("Review the active BondSmith structure") && all.contains("C2H6O"), "{all}");
+    // Keys: closed, and there again.
+    let keys = Modifiers::COMMAND | Modifiers::SHIFT;
+    for there in [false, true] {
+        h.key_press_modifiers(keys, Key::I);
+        h.run_steps(3);
+        assert_eq!(h.state().copilot.beside, there);
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    h.run_steps(3);
+    assert_eq!(h.state().mode, Mode::Ai);
+}
+
+#[test]
+fn providers_are_set_up_and_kept_in_the_file() {
+    use bondsmith_ai::ProviderKind;
+    use bondsmith_egui::copilot::Page;
+    let folder = Folder::new("copilot-settings");
+    let file = folder.0.join("ai-settings.json");
+    let mut h = window();
+    h.state_mut().open_copilot(false);
+    let c = &mut h.state_mut().copilot;
+    // Only now, so that this computer is not searched for providers.
+    c.home = Some(file.clone());
+    c.page = Page::Providers;
+    c.fill(ProviderKind::AnthropicApi);
+    c.form.key = "sk-ant-test-0123456789abcdef".into();
+    c.form.model = "claude-sonnet-5-5".into();
+    c.save_form(false).unwrap();
+    let saved = bondsmith_ai::load_settings(&file).unwrap();
+    assert_eq!(
+        (saved.active_provider, saved.anthropic_model.as_str()),
+        (ProviderKind::AnthropicApi, "claude-sonnet-5-5")
+    );
+    h.run_steps(3);
+    let c = &mut h.state_mut().copilot;
+    let shown = c.key(ProviderKind::AnthropicApi).unwrap();
+    assert!(!shown.contains("0123456789") && c.form.key.is_empty(), "{shown}");
+    // An empty field keeps the key. Only clearing it takes it away.
+    c.save_form(false).unwrap();
+    assert!(bondsmith_ai::load_settings(&file).unwrap().anthropic_api_key.is_some());
+    c.save_form(true).unwrap();
+    assert!(bondsmith_ai::load_settings(&file).unwrap().anthropic_api_key.is_none());
+    // A file that cannot be read is not written over.
+    std::fs::write(&file, "{ not json").unwrap();
+    assert!(c.save_form(false).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
+}
+
+#[test]
+fn a_chat_is_summed_up_and_goes_on() {
+    let folder = Folder::new("copilot-compact");
+    let answers = (1..=5).map(|i| vec![says(&format!("Answer {i}."))]).collect();
+    let server = stand_in::StandIn::new(answers, false);
+    let mut h = with_copilot(&server, &folder);
+    for i in 1..=4 {
+        h.state_mut().send(&format!("Question {i}"), false);
+        until_answered(&mut h);
+        server.asked();
+    }
+    h.state_mut().send("/compact the pKa matters", false);
+    h.run_steps(3);
+    let chat = h.state().copilot.chat(h.state().file_id());
+    assert!(chat[0].hidden && chat[1].badge.starts_with("Compacted"), "{chat:?}");
+    assert!(chat.len() < 8);
+    h.state_mut().send("And now?", false);
+    until_answered(&mut h);
+    let all = server.asked()["messages"].to_string();
+    assert!(
+        all.contains("Handoff Capsule") && all.contains("pKa matters") && all.contains("And now?"),
+        "{all}"
+    );
+}
+
+#[test]
+fn a_picture_goes_along() {
+    let folder = Folder::new("copilot-picture");
+    let server = stand_in::StandIn::new(vec![vec![says("A ring.")]], false);
+    let mut h = with_copilot(&server, &folder);
+    let png = include_bytes!("../assets/icon.png").to_vec();
+    h.state_mut().clip = bondsmith_egui::clip::Clip::Holding(vec![("image/png".into(), png)]);
+    // egui tells nothing of a paste without text: only V comes up.
+    h.event(Event::Key {
+        key: Key::V,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    });
+    h.run_steps(3);
+    assert!(shows(&h, "Pasted picture"), "{:?}", h.state().error);
+    push(&mut h, "Send");
+    until_answered(&mut h);
+    let asked = server.asked();
+    let last = asked["messages"].as_array().unwrap().last().unwrap().clone();
+    assert!(last["images"][0].as_str().unwrap().len() > 100, "{last}");
+    assert!(last["content"].as_str().unwrap().contains("Transcribe"), "{last}");
+    assert!(h.state().copilot.pictures.is_empty());
+}
+
+#[test]
+fn a_chat_comes_back_with_its_study() {
+    #[derive(Default)]
+    struct Store(std::collections::BTreeMap<String, String>);
+    impl eframe::Storage for Store {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+    let folder = Folder::new("copilot-kept");
+    let server = stand_in::StandIn::new(vec![vec![says("It is ethanol.")]], false);
+    let mut h = with_copilot(&server, &folder);
+    let study = folder.0.join("mine.chemz");
+    h.state_mut().save_to(&study);
+    h.state_mut().finish();
+    h.state_mut().send("What is it?", false);
+    until_answered(&mut h);
+    let mut store = Store::default();
+    eframe::App::save(h.state_mut(), &mut store);
+
+    let mut h = window();
+    h.state_mut().remember(Some(&store));
+    h.state_mut().open_path(&study);
+    h.state_mut().finish();
+    h.run_steps(3);
+    let file = h.state().file_id();
+    let texts: Vec<_> = h.state().copilot.chat(file).iter().map(|s| s.text.clone()).collect();
+    assert_eq!(texts, ["What is it?", "It is ethanol."]);
+    // Cleared is cleared, also in what is kept.
+    h.state_mut().copilot.clear(file);
+    h.run_steps(3);
+    assert!(h.state().copilot.chat(file).is_empty());
+    eframe::App::save(h.state_mut(), &mut store);
+    assert!(!store.0.values().any(|v| v.contains("ethanol")));
+}
+
+#[test]
+fn the_copilot_beside_the_drawing_keeps_its_width() {
+    use bondsmith_egui::copilot::Page;
+    let folder = Folder::new("copilot-width");
+    let long =
+        "A long answer with `code_that_goes_on_and_on` and [a_1], which has to go over several lines. ";
+    let wide = format!(
+        "{}\n\n```\n{}\n```\n\n| a | b |\n|---|---|\n| {} | 2 |",
+        long.repeat(4),
+        "x".repeat(300),
+        "y ".repeat(200)
+    );
+    let server = stand_in::StandIn::new(vec![vec![says(&wide)]], false);
+    let mut h = with_copilot(&server, &folder);
+    h.state_mut().go(Mode::Draw);
+    h.state_mut().open_copilot(true);
+    h.state_mut().send(&long.repeat(3), false);
+    until_answered(&mut h);
+    let kind = bondsmith_ai::ProviderKind::ClaudeCli;
+    for (page, switching, label) in [
+        (Page::Assistant, None, "Review Structure & Warnings"),
+        (Page::Assistant, Some(kind), "Compact"),
+        (Page::Providers, None, "Test Connection"),
+    ] {
+        (h.state_mut().copilot.page, h.state_mut().copilot.switching) = (page, switching);
+        h.run_steps(20);
+        let (heading, close) = (h.get_by_label("AI & MCP").rect(), h.get_by_label("Close AI panel").rect());
+        assert!(close.right() < 1360.0 && close.right() - heading.left() < 410.0, "{heading} {close}");
+        let r = h.get_by_label(label).rect();
+        assert!(r.left() >= heading.left() && r.right() < 1360.0, "{label}: {r}");
+    }
 }
