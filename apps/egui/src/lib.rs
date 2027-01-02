@@ -13,6 +13,7 @@ pub mod clip;
 pub mod home;
 pub mod icons;
 pub mod lcms;
+pub mod lookup;
 pub mod panels;
 pub mod report;
 pub mod scale;

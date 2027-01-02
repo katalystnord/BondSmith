@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 bondsmith-ai = { path = "../../crates/bondsmith-ai" }
 bondsmith-engine = { path = "../../crates/bondsmith-engine" }
+bondsmith-lookup = { path = "../../crates/bondsmith-lookup" }
 chem-clipboard = { path = "../../crates/chem-clipboard" }
 chem-layout = { path = "../../crates/chem-layout" }
 chem-model = { path = "../../crates/chem-model" }
@@ -36,6 +37,7 @@ winit = { version = "0.30", default-features = false, features = ["wayland-csd-a
 
 [dev-dependencies]
 base64 = "0.22"
+bondsmith-lookup = { path = "../../crates/bondsmith-lookup" }
 egui_kittest = { version = "0.35", features = ["eframe", "wgpu"] }
 
 [lints]

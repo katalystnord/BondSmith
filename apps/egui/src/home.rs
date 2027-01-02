@@ -58,9 +58,9 @@ const CARDS: [Card; 6] = [
         colors: (0x000d_9488, 0x00df_eeea),
         title: "Open Lookup (Precedents & Patents)",
         text: "Search proven flask & HTE reaction conditions, patent novelty, and BMRB reference `\u{b9}H`/`\u{b9}\u{b3}C` NMR.",
-        go: None,
+        go: Some(Do::Lookup),
         key: "4",
-        chips: &[("Find Conditions", None), ("Novelty & Ref NMR", None)],
+        chips: &[("Find Conditions", Some(Do::Lookup)), ("Novelty & Ref NMR", Some(Do::Known))],
     },
     Card {
         icon: icons::CARD_ASSIGN,
@@ -200,8 +200,10 @@ impl BondSmith {
         ui.add_space(6.0);
         line(ui);
         ui.add_space(6.0);
+        if nav(ui, icons::SEARCH, "Open Lookup", "", false, false).clicked() {
+            self.run_command(Do::Lookup, &ui.ctx().clone());
+        }
         ui.add_enabled_ui(false, |ui| {
-            nav(ui, icons::SEARCH, "Open Lookup", "", false, false).on_disabled_hover_text(NOT_YET);
             nav(ui, icons::SPARK, "AI Copilot", "", false, false).on_disabled_hover_text(NOT_YET);
         });
         if nav(ui, icons::BOOK, "Guide Book", "", false, false).clicked() {

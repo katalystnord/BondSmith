@@ -50,6 +50,9 @@ BondSmith itself.
   goes into which compound.
 - **Comparing structures (CASE)**: several candidates against shifts, 2D cross peaks and a measured
   mass, with the reasons for and against each. The signals come from the spectra, or from a paper.
+- **Open Lookup**: conditions that worked for a kind of reaction, whether a compound is already
+  known and in which patents, and shifts from the literature as lines over the spectrum. It searches
+  this computer unless an online source is chosen, each time the window is opened.
 - **Amounts**: what to weigh or measure for the reaction that is drawn, and the yield.
 - **Enantiomers and peak purity**: the excess of one enantiomer from a UV chromatogram, with a run of
   the racemate to compare if there is one, and whether the UV spectrum stays the same over a peak.
@@ -77,8 +80,7 @@ left out of integrals and suggestions there.
 
 - Draw the configuration of every SMILES or name when RDKit is not there. It says how many
   stereocenters or double bonds it left open; wedges can be added by hand.
-- These parts of the desktop program, which are shown in their places but cannot be used: Open
-  Lookup and the AI copilot.
+- The AI copilot, which is shown in its place but cannot be used.
 - Keep LC-MS files of more than 64 MB in a study, or the ion chromatograms that were extracted.
 - Assign the cross peaks of 2D spectra, and pseudo-2D fitting.
 

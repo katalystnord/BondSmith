@@ -188,6 +188,39 @@ fn tour(h: &mut Harness<BondSmith>, shoot: &impl Fn(&mut Harness<BondSmith>, &st
     h.state_mut().open_adducts();
     shoot(h, "q-adducts");
     h.state_mut().adducts = None;
+    let ctx = h.ctx.clone();
+    for (about, text, name) in [
+        (bondsmith_egui::lookup::About::Reaction, "suzuki", "r-conditions"),
+        (bondsmith_egui::lookup::About::Shifts, "aspirin", "r-shifts"),
+    ] {
+        h.state_mut().open_lookup(about);
+        let l = h.state_mut().lookup.as_mut().unwrap();
+        (l.reaction, l.compound) = (text.into(), text.into());
+        l.search(&ctx);
+        l.finish();
+        shoot(h, name);
+    }
+    // The lines of a spectrum from the literature, over the one that is open.
+    // They are of another compound: this shows how they are drawn.
+    h.state_mut().open_example("phenylacetaldehyde_nmr");
+    h.run_steps(3);
+    h.state_mut().open_lookup(bondsmith_egui::lookup::About::Shifts);
+    let l = h.state_mut().lookup.as_mut().unwrap();
+    l.compound = "aspirin".into();
+    l.search(&ctx);
+    l.finish();
+    h.run_steps(2);
+    {
+        use egui_kittest::kittest::Queryable as _;
+        let found = h.get_all_by_label("Show on Spectrum").nth(1).is_some();
+        if found {
+            h.get_all_by_label("Show on Spectrum").nth(1).unwrap().click();
+        }
+    }
+    h.run_steps(3);
+    shoot(h, "s-reference");
+    h.state_mut().reference = None;
+    h.state_mut().lookup = None;
     if let Some(folder) = std::env::var_os("SERIES") {
         use bondsmith_egui::series::Signal;
         h.state_mut().open_path(std::path::Path::new(&folder));

@@ -582,6 +582,7 @@ dependencies = [
  "base64 0.22.1",
  "bondsmith-ai",
  "bondsmith-engine",
+ "bondsmith-lookup",
  "chem-clipboard",
  "chem-layout",
  "chem-model",

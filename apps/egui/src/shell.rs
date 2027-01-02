@@ -68,11 +68,13 @@ pub enum Do {
     Case,
     Amounts,
     Adducts,
+    Lookup,
+    Known,
     Guide,
 }
 
 impl Do {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 37] = [
         Self::Open,
         Self::OpenFolder,
         Self::NewStudy,
@@ -107,6 +109,8 @@ impl Do {
         Self::Case,
         Self::Amounts,
         Self::Adducts,
+        Self::Lookup,
+        Self::Known,
         Self::Guide,
     ];
 
@@ -147,6 +151,8 @@ impl Do {
             Self::Case => "Compare Structures (CASE)...",
             Self::Amounts => "Amounts (Stoichiometry)...",
             Self::Adducts => "Covalent Adducts...",
+            Self::Lookup => "Find Conditions (Open Lookup)...",
+            Self::Known => "Is It Known? (Open Lookup)...",
             Self::Guide => "Guide Book",
         }
     }
@@ -295,6 +301,8 @@ impl BondSmith {
             Do::Case => self.open_case(),
             Do::Amounts => self.open_amounts(),
             Do::Adducts => self.open_adducts(),
+            Do::Lookup => self.open_lookup(crate::lookup::About::Reaction),
+            Do::Known => self.open_lookup(crate::lookup::About::Compound),
             Do::Guide => ctx.open_url(egui::OpenUrl::new_tab(GUIDE)),
         }
     }
@@ -377,6 +385,9 @@ impl BondSmith {
                         Some(Do::Batch),
                         Some(Do::Case),
                         Some(Do::Adducts),
+                        None,
+                        Some(Do::Lookup),
+                        Some(Do::Known),
                     ],
                 );
             });

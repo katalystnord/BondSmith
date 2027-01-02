@@ -226,6 +226,10 @@ pub struct BondSmith {
     /// The window for what to weigh, and what was typed there for each compound.
     pub amounts: Option<crate::amounts::Amounts>,
     pub(crate) weighed: BTreeMap<(u32, String), crate::amounts::Amounts>,
+    /// The window for what is known.
+    pub lookup: Option<crate::lookup::Lookup>,
+    /// Shifts from the literature, over the spectrum.
+    pub reference: Option<bondsmith_lookup::LitNmrOverlaySpec>,
     /// The window for covalent adducts.
     pub adducts: Option<crate::adducts::Adducts>,
     /// The window for comparing structures.
@@ -330,6 +334,8 @@ impl BondSmith {
             batch: None,
             case: None,
             adducts: None,
+            lookup: None,
+            reference: None,
             amounts: None,
             weighed: BTreeMap::new(),
             clip: crate::clip::Clip::default(),
@@ -1168,6 +1174,7 @@ impl BondSmith {
         self.case_window(ctx);
         self.amounts_window(ctx);
         self.adducts_window(ctx);
+        self.lookup_window(ctx);
         if let Some(mut choice) = self.choice.take() {
             let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
             egui::Modal::new("choice".into()).show(ctx, |ui| {
@@ -1287,6 +1294,7 @@ impl BondSmith {
             && self.case.is_none()
             && self.amounts.is_none()
             && self.adducts.is_none()
+            && self.lookup.is_none()
         {
             self.keys(&ctx);
         }

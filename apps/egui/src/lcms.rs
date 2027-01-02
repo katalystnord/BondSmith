@@ -728,7 +728,7 @@ impl BondSmith {
             let text = p.layout_no_wrap(text, FontId::proportional(12.0), theme::selection());
             let left = place.x.min(pane.rect.right() - text.size().x - 4.0);
             let back = Rect::from_min_size(pos2(left, place.y - text.size().y), text.size());
-            p.rect_filled(back.expand(2.0), 2.0, Color32::from_white_alpha(230));
+            p.rect_filled(back.expand(2.0), 2.0, theme::paper().gamma_multiply_u8(230));
             p.galley(back.min, text, theme::selection());
             if r.clicked() && grip == Grip::Extract {
                 *extract = Some(mz);

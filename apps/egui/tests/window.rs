@@ -1599,3 +1599,69 @@ fn an_adduct_is_calculated_and_found_in_a_run() {
     assert!(h.state().adducts.is_none());
     assert_eq!(h.state().run().unwrap().ions.len(), 1);
 }
+
+#[test]
+fn conditions_are_found_without_the_internet_and_weighed_out() {
+    use bondsmith_egui::lookup::{About, Answer, Reach};
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().open_lookup(About::Reaction);
+    let l = h.state_mut().lookup.as_mut().unwrap();
+    assert_eq!(l.reach, Reach::Here);
+    l.reaction = "suzuki".into();
+    l.search(&ctx);
+    l.finish();
+    h.run_steps(3);
+    let Some(Ok(Answer::Reaction(r))) = &h.state().lookup.as_ref().unwrap().answer else {
+        panic!("{:?}", h.state().lookup)
+    };
+    assert!(r.clusters.iter().all(|c| c.transformation_class == "suzuki_miyaura"));
+    assert!(r.federated_audit.as_ref().is_none_or(|a| !a.live_queried));
+    // A cluster whose base is named, not the "Standard" that stands for any base.
+    let known = |c: &bondsmith_lookup::TransformationClusterCard| {
+        c.stoichiometry_payload.base.as_ref().is_some_and(|b| b.name == "K3PO4")
+    };
+    let which = r.clusters.iter().position(known).expect("a cluster with a named base");
+    let wanted = r.clusters[which].stoichiometry_payload.base.clone().unwrap();
+    h.get_all_by_label("To Amounts").nth(which).unwrap().click();
+    h.run_steps(3);
+    assert!(h.state().lookup.is_none());
+    let a = h.state().amounts.as_ref().unwrap();
+    let line = a.lines.iter().find(|l| l.row.name == wanted.name);
+    assert!(line.is_some_and(|l| Some(l.row.equivalents) == wanted.equiv), "{:?}", h.state().message);
+    assert!(!a.lines.iter().any(|l| l.row.name == "Standard"));
+}
+
+#[test]
+fn a_compound_is_looked_up_and_its_shifts_drawn() {
+    use bondsmith_egui::lookup::{About, Answer, drawn_reaction};
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    for (text, known) in [("aspirin", true), ("CCCCC(F)C(Br)C#CC1CC1", false)] {
+        h.state_mut().open_lookup(About::Compound);
+        let l = h.state_mut().lookup.as_mut().unwrap();
+        l.compound = text.into();
+        l.search(&ctx);
+        l.finish();
+        h.run_steps(2);
+        let Some(Ok(Answer::Compound(c))) = &h.state().lookup.as_ref().unwrap().answer else {
+            panic!("{:?}", h.state().lookup)
+        };
+        assert_eq!(c.exact_match, known, "{text}");
+    }
+    h.state_mut().open_path(&sample("bmse000001_1H"));
+    h.state_mut().finish();
+    h.state_mut().open_lookup(About::Shifts);
+    let l = h.state_mut().lookup.as_mut().unwrap();
+    l.compound = "aspirin".into();
+    l.search(&ctx);
+    l.finish();
+    h.run_steps(3);
+    h.get_all_by_label("Show on Spectrum").next().unwrap().click();
+    h.run_steps(3);
+    assert!(h.state().lookup.is_none());
+    let name = h.state().reference.as_ref().unwrap().compound_name.to_lowercase();
+    assert!(name.contains("aspirin"), "{name}");
+    // No arrow, no reaction.
+    assert_eq!(drawn_reaction(&h.state().engine.scene), None);
+}

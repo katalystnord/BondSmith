@@ -242,10 +242,12 @@ pub fn show(app: &mut BondSmith, ui: &mut Ui) {
         multiplets(app, &inside, &frame);
         peaks(app, &inside, &frame);
     }
+    crate::lookup::lines(app, &inside, &frame);
     estimates(app, &p, &frame);
     fitted(app, &inside, &frame);
     in_hand(app, ui, &inside, &frame, &r);
     asking(app, ui);
+    crate::lookup::caption(app, ui, &frame);
 }
 
 // ---- Mouse ------------------------------------------------------------------------------------
@@ -1184,7 +1186,7 @@ fn in_hand(app: &BondSmith, ui: &Ui, p: &Painter, f: &Frame, r: &egui::Response)
     p.rect_filled(
         Rect::from_min_size(corner, galley.size()).expand(4.0),
         3.0,
-        Color32::from_white_alpha(220),
+        theme::paper().gamma_multiply_u8(220),
     );
     p.galley(corner, galley, theme::text());
 }
